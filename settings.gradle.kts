@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "kotlin-fhir-data-capture"
 
-include(":datacapture", ":contrib:barcode", ":catalog", ":androidApp")
+include(":datacapture", ":contrib:barcode", ":catalog:shared", ":catalog:androidApp")
