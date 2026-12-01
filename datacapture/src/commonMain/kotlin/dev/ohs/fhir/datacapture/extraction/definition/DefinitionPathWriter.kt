@@ -21,19 +21,14 @@ import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.fhirpath.types.FhirPathDate
 import dev.ohs.fhir.fhirpath.types.FhirPathDateTime
+import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.fhirpath.types.FhirPathQuantity
 import dev.ohs.fhir.fhirpath.types.FhirPathTime
-import dev.ohs.fhir.model.r4.CodeableConcept
 import dev.ohs.fhir.model.r4.Coding
-import dev.ohs.fhir.model.r4.Date
-import dev.ohs.fhir.model.r4.DateTime
-import dev.ohs.fhir.model.r4.Decimal
-import dev.ohs.fhir.model.r4.Integer
-import dev.ohs.fhir.model.r4.Period
+import dev.ohs.fhir.model.r4.Element
 import dev.ohs.fhir.model.r4.Quantity
 import dev.ohs.fhir.model.r4.Reference
 import dev.ohs.fhir.model.r4.String as FhirString
-import dev.ohs.fhir.model.r4.Time
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
@@ -365,41 +360,35 @@ private fun pickChoiceChildName(
     )
 }
 
+/**
+ * The FHIR type name of [rawValue], used as the choice suffix (`value` + `Quantity`). FHIR model
+ * classes are generated with their FHIR type names, so their class name is used; FHIRPath results
+ * and Kotlin values are mapped explicitly.
+ */
 private fun choiceTypeSuffix(rawValue: Any): String =
   when (rawValue) {
-    is Boolean,
-    is dev.ohs.fhir.model.r4.Boolean -> "Boolean"
+    is Boolean -> "Boolean"
 
     is Int,
-    is Integer -> "Integer"
+    is Long -> "Integer"
 
     is BigDecimal,
-    is Decimal -> "Decimal"
+    is FhirPathDecimal -> "Decimal"
 
-    is Date,
+    is String -> "String"
+
     is FhirPathDate -> "Date"
 
-    is DateTime,
     is FhirPathDateTime -> "DateTime"
 
-    is Time,
     is FhirPathTime -> "Time"
 
-    is FhirString -> "String"
-
-    is Quantity,
     is FhirPathQuantity -> "Quantity"
 
-    is CodeableConcept -> "CodeableConcept"
+    is Element -> rawValue::class.simpleName
 
-    is Coding -> "Coding"
-
-    is Reference -> "Reference"
-
-    is Period -> "Period"
-
-    else -> rawValue::class.simpleName ?: error("Unsupported choice type ${rawValue::class}")
-  }
+    else -> null
+  } ?: throw IllegalArgumentException("Unsupported choice value type ${rawValue::class}")
 
 /**
  * Structural (not type-identity) checks used only for the bare-value promotions above.
