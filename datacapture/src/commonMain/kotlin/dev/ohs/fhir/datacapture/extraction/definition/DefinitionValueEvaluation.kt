@@ -19,74 +19,42 @@ import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
-import dev.ohs.fhir.model.r4.Expression
-import dev.ohs.fhir.model.r4.ExtensibleEnumeration
-import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
-import dev.ohs.fhir.model.r4.QuestionnaireResponse
-import dev.ohs.fhir.model.r4.String as FhirString
 
 /**
- * Applies `definitionExtractValue` directives for the current scope.
+ * Applies `definitionExtractValue` [directives] to [resource].
  *
  * The SDC definition-based spec allows fixed values and calculated FHIRPath values to populate the
  * extracted resource even when the user did not directly answer that exact property. Only
- * directives whose canonical definition matches the active `definitionExtract` scope are applied.
+ * directives whose canonical definition matches the scope's canonical are applied. Expressions are
+ * evaluated in [scope].
  */
 internal fun applyDefinitionExtractValueDirectives(
-  sourceExtensions: List<Extension>,
-  scopeCanonical: String,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  base: Any,
-  questionnaireItem: Questionnaire.Item?,
-  responseItem: QuestionnaireResponse.Item?,
-  allocateIds: Map<String, String>,
-  rootAnchor: AnchorContext,
+  directives: List<DefinitionExtractValueConfig>,
+  resource: ScopeResource,
+  scope: ExpressionScope,
   parentAnchor: AnchorContext,
   directAnchor: AnchorContext?,
 ) {
-  sourceExtensions.definitionExtractValueDefinitions
-    .asSequence()
-    .filter { config ->
-      canonicalMatches(left = config.definition.canonical, right = scopeCanonical)
-    }
+  directives
+    .filter { canonicalMatches(it.definition.canonical, resource.canonical) }
     .forEach { config ->
       val rawValues =
-        config.expression?.let { expression ->
-          evaluateDefinitionExtractExpression(
-            expression = expression,
-            base = base,
-            questionnaire = questionnaire,
-            questionnaireResponse = questionnaireResponse,
-            questionnaireItem = questionnaireItem,
-            responseItem = responseItem,
-            allocateIds = allocateIds,
-          )
-        } ?: config.fixedValue?.elementValue?.let(::listOf) ?: emptyList()
-
+        config.expression?.expression?.value?.let(scope::evaluate)
+          ?: listOfNotNull(config.fixedValue?.elementValue)
       if (rawValues.isEmpty()) {
         return@forEach
       }
 
       val definitionPath = config.definition.pathSegments
-
       val targetAnchor =
         when {
-          directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> {
-            directAnchor
-          }
+          directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
 
-          parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) -> {
+          parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
             parentAnchor
-          }
 
-          else -> {
-            ensureDefinitionPathAnchor(
-              parentAnchor = rootAnchor,
-              anchorPath = computeValueAnchorPath(definitionPath),
-            )
-          }
+          else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
         }
 
       writeValuesToDefinitionPath(
@@ -98,68 +66,41 @@ internal fun applyDefinitionExtractValueDirectives(
 }
 
 /**
- * Evaluates a FHIRPath expression in the SDC definition-extraction context.
+ * Where FHIRPath expressions of one scope or item are evaluated: against [base], with the
+ * Questionnaire, the QuestionnaireResponse and the `extractAllocateId` variables in scope. Per the
+ * spec, `$extract` expressions only have access to those.
  *
- * Per the spec, `$extract` expressions only have access to QuestionnaireResponse data,
- * Questionnaire data, and `extractAllocateId` variables. This wrapper builds that scoped variable
- * map and delegates raw FHIRPath execution to the shared [FhirPathService].
- *
- * Expressions evaluate against [base], so relative paths such as `item.where(...)` resolve against
- * the current `QuestionnaireResponse.Item`. `%resource` must still be the whole
- * QuestionnaireResponse, but the FHIRPath engine binds it to the evaluation root, so it is
+ * Relative paths such as `item.where(...)` resolve against [base]. `%resource` must still be the
+ * whole QuestionnaireResponse, but the FHIRPath engine binds it to the evaluation root, so it is
  * rewritten to a variable that holds the QuestionnaireResponse.
  */
-internal fun evaluateDefinitionExtractExpression(
-  expression: Expression,
-  base: Any,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  questionnaireItem: Questionnaire.Item?,
-  responseItem: QuestionnaireResponse.Item?,
-  allocateIds: Map<String, String>,
-): List<Any> {
-  val expressionString = expression.expression?.value ?: return emptyList()
-  val variables = buildMap {
-    put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
-    put("questionnaire", questionnaire)
-    questionnaireItem?.let { put("qItem", it) }
-    putAll(allocateIds)
-  }
+internal class ExpressionScope(
+  val inputs: ExtractionInputs,
+  val base: Any,
+  val questionnaireItem: Questionnaire.Item?,
+  val allocateIds: Map<String, String>,
+) {
+  fun evaluate(expression: String): List<Any> =
+    FhirPathService.evaluate(
+      expression = expression.replaceResourceEnvironmentVariable(),
+      resource = base,
+      variables =
+        buildMap {
+          put(QUESTIONNAIRE_RESPONSE_VARIABLE, inputs.questionnaireResponse)
+          put("questionnaire", inputs.questionnaire)
+          questionnaireItem?.let { put("qItem", it) }
+          putAll(allocateIds)
+        },
+    )
 
-  return FhirPathService.evaluate(
-    expression = expressionString.replaceResourceEnvironmentVariable(),
-    resource = base,
-    variables = variables,
-  )
+  /**
+   * Evaluates [expression] to the singular string required by `Bundle.entry` metadata such as
+   * `fullUrl` and `ifNoneExist`. Null when it evaluates to nothing or to a blank string.
+   */
+  fun evaluateToString(expression: String): String? =
+    FhirPathService.toStringValue(
+        values = evaluate(expression),
+        path = "definition extraction expression '$expression'",
+      )
+      ?.takeIf { it.isNotBlank() }
 }
-
-/**
- * Resolves a definition-extraction FHIRPath expression to the singular string form required by
- * `Bundle.entry` request metadata such as `fullUrl`, `ifMatch`, and `ifNoneExist`.
- */
-internal fun evaluateDefinitionExtractExpressionToString(
-  expression: String,
-  base: Any,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  questionnaireItem: Questionnaire.Item?,
-  responseItem: QuestionnaireResponse.Item?,
-  allocateIds: Map<String, String>,
-): String =
-  FhirPathService.toStringValue(
-    values =
-      evaluateDefinitionExtractExpression(
-        expression =
-          Expression(
-            language = ExtensibleEnumeration.of(Expression.ExpressionLanguage.Text_Fhirpath),
-            expression = FhirString(value = expression),
-          ),
-        base = base,
-        questionnaire = questionnaire,
-        questionnaireResponse = questionnaireResponse,
-        questionnaireItem = questionnaireItem,
-        responseItem = responseItem,
-        allocateIds = allocateIds,
-      ),
-    path = "definition extraction expression '$expression'",
-  ) ?: ""

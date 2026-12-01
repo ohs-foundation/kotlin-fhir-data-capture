@@ -15,8 +15,6 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
-import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -86,25 +84,68 @@ internal data class FieldInfo(
 )
 
 /**
- * Aligns one Questionnaire item with the corresponding QuestionnaireResponse item plus its
- * children.
+ * One Questionnaire item aligned with its QuestionnaireResponse item and child items.
  *
  * The definition-extract spec says traversal happens through the Questionnaire structure while
- * reading values from the QuestionnaireResponse. This pair is the engine's working representation
- * of that alignment, including any expanded child repetitions.
+ * reading values from the QuestionnaireResponse. Each repetition of a repeating group is its own
+ * pair. A repeating question is one pair holding all answers, used to write them together, with one
+ * [answerInstances] pair per answer that starts scopes and owns the items nested under it. Built by
+ * [alignQuestionnaireItemsWithResponseItems].
  */
-internal data class QuestionnaireItemResponsePair(
+internal class QuestionnaireItemResponsePair(
   val questionnaireItem: Questionnaire.Item,
   val responseItem: QuestionnaireResponse.Item,
+  /** Aligned child items. Empty for a repeating question: they belong to [answerInstances]. */
   val children: List<QuestionnaireItemResponsePair>,
+  /** For a repeating question, one pair per answer; otherwise empty. */
+  val answerInstances: List<QuestionnaireItemResponsePair>,
   /**
-   * `extractAllocateId` variables declared on [questionnaireItem], allocated once for this item
-   * instance (repetition) so the entry `fullUrl` and every expression evaluated within the instance
-   * resolve to the same id.
+   * `extractAllocateId` variables declared on [questionnaireItem], allocated once for this instance
+   * (repetition or answer) so the entry `fullUrl` and every expression evaluated within the
+   * instance resolve to the same id.
    */
-  val allocatedIds: Map<String, String> =
-    questionnaireItem.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() },
+  val allocatedIds: Map<String, String>,
+) {
+  /** The instances that start scopes and own child items: [answerInstances], or this pair. */
+  val scopeInstances: List<QuestionnaireItemResponsePair>
+    get() = answerInstances.ifEmpty { listOf(this) }
+
+  val definitionExtracts: List<DefinitionExtractConfig> by lazy {
+    questionnaireItem.definitionExtractExtensions
+  }
+
+  val definitionExtractValues: List<DefinitionExtractValueConfig> by lazy {
+    questionnaireItem.extension.definitionExtractValueDefinitions
+  }
+
+  val definitionPath: DefinitionPath? by lazy {
+    questionnaireItem.definition?.value?.let(::parseDefinitionPath)
+  }
+
+  /** True when this item, or an item below it, has an answer value. */
+  val hasContent: Boolean by lazy {
+    responseItem.answer.any { it.value != null } ||
+      children.any { it.hasContent } ||
+      answerInstances.any { it.hasContent }
+  }
+
+  /**
+   * True when this item declares its own `definitionExtract` for [canonical]. Such an item creates
+   * a separate resource, so an enclosing scope for the same canonical must not walk into it.
+   */
+  fun startsOwnScopeFor(canonical: String): Boolean =
+    definitionExtracts.any { canonicalMatches(it.definition, canonical) }
+}
+
+/** Inputs shared by every scope of one extraction. */
+internal class ExtractionInputs(
+  val questionnaire: Questionnaire,
+  val questionnaireResponse: QuestionnaireResponse,
+  val resolveProfileResourceType: ((String) -> String?)?,
 )
+
+/** The resource built for one `definitionExtract` scope: its canonical and its root node. */
+internal class ScopeResource(val canonical: String, val root: AnchorContext)
 
 /**
  * Tracks the current write location inside the resource being built for one extraction scope.

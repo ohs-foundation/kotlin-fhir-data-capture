@@ -19,8 +19,6 @@ import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
-import dev.ohs.fhir.model.r4.Questionnaire
-import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -39,149 +37,94 @@ private val json = Json {
  * by the `definitionExtract.definition`, applies any root/item `definitionExtractValue` directives
  * in scope, walks descendant items whose `Questionnaire.item.definition` canonical matches the
  * scoped canonical, and then assembles request metadata such as `fullUrl`, `method`, and
- * conditional headers.
+ * conditional headers. [scope] is the Questionnaire root (no item) or the item declaring the
+ * `definitionExtract`, and [scopePairs] the pairs it covers.
  */
 internal fun extractBundleEntryForDefinitionScope(
   definitionExtract: DefinitionExtractConfig,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  scopeBase: Any,
-  scopeQuestionnaireItem: Questionnaire.Item?,
+  scope: ExpressionScope,
   scopePairs: List<QuestionnaireItemResponsePair>,
-  inheritedAllocateIds: Map<String, String>,
-  resolveProfileResourceType: ((String) -> String?)?,
 ): JsonObject {
+  val inputs = scope.inputs
+  val isRootScope = scope.questionnaireItem == null
+  val rootDirectives =
+    if (isRootScope) {
+      inputs.questionnaire.extension.definitionExtractValueDefinitions
+    } else {
+      emptyList()
+    }
   val resourceType =
     inferResourceType(
       definitionCanonical = definitionExtract.definition,
-      questionnaire = questionnaire,
-      scopeQuestionnaireItem = scopeQuestionnaireItem,
+      rootDirectives = rootDirectives,
       scopePairs = scopePairs,
-      resolveProfileResourceType = resolveProfileResourceType,
+      resolveProfileResourceType = inputs.resolveProfileResourceType,
     )
   val rootDescriptor = resourceDescriptor(resourceType)
   val resourceNode = MutableJsonObject(rootDescriptor)
-  val rootAnchor =
-    AnchorContext(path = emptyList(), node = resourceNode, descriptor = rootDescriptor)
-  val scopeCanonical = definitionExtract.definition
-
-  if (scopeQuestionnaireItem == null) {
-    applyDefinitionExtractValueDirectives(
-      sourceExtensions = questionnaire.extension,
-      scopeCanonical = scopeCanonical,
-      questionnaire = questionnaire,
-      questionnaireResponse = questionnaireResponse,
-      base = questionnaireResponse,
-      questionnaireItem = null,
-      responseItem = null,
-      allocateIds = inheritedAllocateIds,
-      rootAnchor = rootAnchor,
-      parentAnchor = rootAnchor,
-      directAnchor = null,
+  val resource =
+    ScopeResource(
+      canonical = definitionExtract.definition,
+      root = AnchorContext(path = emptyList(), node = resourceNode, descriptor = rootDescriptor),
     )
-  }
 
-  scopePairs.forEach {
+  applyDefinitionExtractValueDirectives(
+    directives = rootDirectives,
+    resource = resource,
+    scope = scope,
+    parentAnchor = resource.root,
+    directAnchor = null,
+  )
+  for (pair in scopePairs) {
     // At the Questionnaire root the scope pairs are the top-level items, which may start their own
     // scope. For an item-level scope the single pair is the scope item itself.
-    if (scopeQuestionnaireItem == null && it.questionnaireItem.startsOwnScopeFor(scopeCanonical)) {
-      return@forEach
-    }
+    if (isRootScope && pair.startsOwnScopeFor(resource.canonical)) continue
     applyQuestionnairePairToDefinitionScope(
-      pair = it,
-      questionnaire = questionnaire,
-      questionnaireResponse = questionnaireResponse,
-      scopeCanonical = scopeCanonical,
-      inheritedAllocateIds = inheritedAllocateIds,
-      rootAnchor = rootAnchor,
-      parentAnchor = rootAnchor,
+      pair = pair,
+      resource = resource,
+      inputs = inputs,
+      inheritedAllocateIds = scope.allocateIds,
+      parentAnchor = resource.root,
     )
   }
 
   addProfileIfNeeded(resourceNode, definitionExtract.definition, resourceType)
 
-  val resourceJson = resourceNode.toJsonObject(resourceType)
   val resourceId = resourceNode.values["id"]?.toJsonElement()?.asString()
-  val requestMethod = if (resourceId.isNullOrBlank()) "POST" else "PUT"
-
   return buildJsonObject {
-    val fullUrl =
-      definitionExtract.fullUrlExpression
-        ?.let {
-          evaluateDefinitionExtractExpressionToString(
-            expression = it,
-            base = scopeBase,
-            questionnaire = questionnaire,
-            questionnaireResponse = questionnaireResponse,
-            questionnaireItem = scopeQuestionnaireItem,
-            responseItem = scopeBase as? QuestionnaireResponse.Item,
-            allocateIds = inheritedAllocateIds,
-          )
-        }
-        ?.takeIf { it.isNotBlank() } ?: generateAllocatedFullUrl()
-    put("fullUrl", JsonPrimitive(fullUrl))
-
-    put("resource", resourceJson)
-
     put(
-      "request",
-      buildRequestJson(
-        definitionExtract = definitionExtract,
-        questionnaire = questionnaire,
-        questionnaireResponse = questionnaireResponse,
-        scopeBase = scopeBase,
-        scopeQuestionnaireItem = scopeQuestionnaireItem,
-        resourceType = resourceType,
-        resourceId = resourceId,
-        requestMethod = requestMethod,
-        inheritedAllocateIds = inheritedAllocateIds,
+      "fullUrl",
+      JsonPrimitive(
+        definitionExtract.fullUrlExpression?.let(scope::evaluateToString)
+          ?: generateAllocatedFullUrl()
       ),
     )
+    put("resource", resourceNode.toJsonObject(resourceType))
+    put("request", buildRequestJson(definitionExtract, scope, resourceType, resourceId))
   }
 }
 
 /**
- * Builds `Bundle.entry.request`, including any conditional headers whose expressions evaluate to a
- * non-blank string.
+ * Builds `Bundle.entry.request`: `PUT Type/id` when the resource has an id, `POST Type` otherwise,
+ * plus any conditional headers whose expressions evaluate to a non-blank string.
  */
 private fun buildRequestJson(
   definitionExtract: DefinitionExtractConfig,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  scopeBase: Any,
-  scopeQuestionnaireItem: Questionnaire.Item?,
+  scope: ExpressionScope,
   resourceType: String,
   resourceId: String?,
-  requestMethod: String,
-  inheritedAllocateIds: Map<String, String>,
 ): JsonObject = buildJsonObject {
-  put("method", JsonPrimitive(requestMethod))
-  put(
-    "url",
-    JsonPrimitive(if (resourceId.isNullOrBlank()) resourceType else "$resourceType/$resourceId"),
-  )
-
-  fun putConditionalHeader(jsonKey: String, expression: String?) {
-    expression
-      ?.let {
-        evaluateDefinitionExtractExpressionToString(
-          expression = it,
-          base = scopeBase,
-          questionnaire = questionnaire,
-          questionnaireResponse = questionnaireResponse,
-          questionnaireItem = scopeQuestionnaireItem,
-          responseItem = scopeBase as? QuestionnaireResponse.Item,
-          allocateIds = inheritedAllocateIds,
-        )
-      }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { put(jsonKey, JsonPrimitive(it)) }
-  }
-
-  putConditionalHeader("ifNoneMatch", definitionExtract.ifNoneMatchExpression)
-  putConditionalHeader("ifModifiedSince", definitionExtract.ifModifiedSinceExpression)
-  putConditionalHeader("ifMatch", definitionExtract.ifMatchExpression)
-  putConditionalHeader("ifNoneExist", definitionExtract.ifNoneExistExpression)
+  put("method", JsonPrimitive(if (resourceId == null) "POST" else "PUT"))
+  put("url", JsonPrimitive(if (resourceId == null) resourceType else "$resourceType/$resourceId"))
+  listOf(
+      "ifNoneMatch" to definitionExtract.ifNoneMatchExpression,
+      "ifModifiedSince" to definitionExtract.ifModifiedSinceExpression,
+      "ifMatch" to definitionExtract.ifMatchExpression,
+      "ifNoneExist" to definitionExtract.ifNoneExistExpression,
+    )
+    .forEach { (key, expression) ->
+      expression?.let(scope::evaluateToString)?.let { put(key, JsonPrimitive(it)) }
+    }
 }
 
 /**

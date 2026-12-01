@@ -20,7 +20,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.decimal.toBigDecimal
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewType
-import dev.ohs.fhir.datacapture.extraction.template.ItemExtractionContext
 import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractDefinition
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Attachment
@@ -1022,43 +1021,4 @@ internal fun Questionnaire.Item.readCustomStyleExtension(styleUrl: StyleUrl): St
     }
   }
   return null
-}
-
-/**
- * Normalizes a questionnaire item into the logical extraction units defined by SDC.
- *
- * Repeating groups produce one context per repeated group instance, while repeating non-group
- * questions produce one synthetic context per answer so item-level templates behave like "extract
- * once per answer" instead of "extract once per response item".
- */
-internal fun Questionnaire.Item.toExtractionContexts(
-  matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemExtractionContext> {
-  if (matchingResponseItems.isEmpty()) return emptyList()
-
-  if (isRepeatedGroup) {
-    return matchingResponseItems.map { responseItem ->
-      ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-    }
-  }
-
-  val responseItem = matchingResponseItems.first()
-  if (repeats?.value == true) {
-    return responseItem.answer.map { responseAnswer ->
-      val syntheticItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            answer = mutableListOf(responseAnswer.toBuilder())
-            item = responseAnswer.item.map { child -> child.toBuilder() }.toMutableList()
-          }
-          .build()
-
-      ItemExtractionContext(baseContext = syntheticItem, childResponseItems = responseAnswer.item)
-    }
-  }
-
-  return listOf(
-    ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-  )
 }

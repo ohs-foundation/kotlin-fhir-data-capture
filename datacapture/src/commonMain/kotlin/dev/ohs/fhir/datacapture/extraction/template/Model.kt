@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.template
 
 import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
+import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
@@ -150,17 +151,8 @@ internal fun Questionnaire.Item.toExtractionContexts(
 
   val responseItem = matchingResponseItems.first()
   if (repeats?.value == true) {
-    return responseItem.answer.map { responseAnswer ->
-      val syntheticItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            answer = mutableListOf(responseAnswer.toBuilder())
-            item = responseAnswer.item.map { child -> child.toBuilder() }.toMutableList()
-          }
-          .build()
-
-      ItemExtractionContext(baseContext = syntheticItem, childResponseItems = responseAnswer.item)
+    return responseItem.splitByAnswer().map { answerItem ->
+      ItemExtractionContext(baseContext = answerItem, childResponseItems = answerItem.item)
     }
   }
 

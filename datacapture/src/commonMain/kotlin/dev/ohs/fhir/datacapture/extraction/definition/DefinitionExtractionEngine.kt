@@ -76,35 +76,22 @@ object DefinitionExtractionEngine {
       alignQuestionnaireItemsWithResponseItems(questionnaire.item, packedResponse.item)
     val rootAllocateIds =
       questionnaire.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() }
-    val entries = buildList {
-      addAll(
-        questionnaire.definitionExtractExtensions.mapNotNull { definitionExtract ->
-          materializeValidEntryOrNull(
-            scopeDescription = "Questionnaire definition '${definitionExtract.definition}'"
-          ) {
-            extractBundleEntryForDefinitionScope(
-              definitionExtract = definitionExtract,
-              questionnaire = questionnaire,
-              questionnaireResponse = questionnaireResponse,
-              scopeBase = packedResponse,
-              scopeQuestionnaireItem = null,
-              scopePairs = rootPairs,
-              inheritedAllocateIds = rootAllocateIds,
-              resolveProfileResourceType = resolveProfileResourceType,
-            )
-          }
+    val inputs = ExtractionInputs(questionnaire, questionnaireResponse, resolveProfileResourceType)
+    val rootScope =
+      ExpressionScope(
+        inputs = inputs,
+        base = packedResponse,
+        questionnaireItem = null,
+        allocateIds = rootAllocateIds,
+      )
+    val entries =
+      questionnaire.definitionExtractExtensions.mapNotNull { definitionExtract ->
+        materializeValidEntryOrNull(
+          scopeDescription = "Questionnaire definition '${definitionExtract.definition}'"
+        ) {
+          extractBundleEntryForDefinitionScope(definitionExtract, rootScope, rootPairs)
         }
-      )
-      addAll(
-        extractNestedDefinitionScopeEntries(
-          pairs = rootPairs,
-          questionnaire = questionnaire,
-          questionnaireResponse = questionnaireResponse,
-          inheritedAllocateIds = rootAllocateIds,
-          resolveProfileResourceType = resolveProfileResourceType,
-        )
-      )
-    }
+      } + extractNestedDefinitionScopeEntries(rootPairs, inputs, rootAllocateIds)
 
     if (entries.isEmpty()) {
       Logger.w(

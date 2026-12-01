@@ -16,16 +16,19 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.model.r4.Meta
-import dev.ohs.fhir.model.r4.Questionnaire
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val CORE_STRUCTURE_DEFINITION_BASE = "http://hl7.org/fhir/StructureDefinition/"
 
+/**
+ * The resource type extracted for [definitionCanonical]: the core resource type it names, else the
+ * single resource type that the scope's `item.definition` and `definitionExtractValue` paths
+ * ([rootDirectives] and those under [scopePairs]) use for it, else [resolveProfileResourceType].
+ */
 internal fun inferResourceType(
   definitionCanonical: String,
-  questionnaire: Questionnaire,
-  scopeQuestionnaireItem: Questionnaire.Item?,
+  rootDirectives: List<DefinitionExtractValueConfig>,
   scopePairs: List<QuestionnaireItemResponsePair>,
   resolveProfileResourceType: ((String) -> String?)?,
 ): String {
@@ -35,7 +38,8 @@ internal fun inferResourceType(
   }
 
   val hintedResourceTypes =
-    collectResourceTypeHints(questionnaire, scopeQuestionnaireItem, scopePairs)
+    (rootDirectives.asSequence().map { it.definition } +
+        scopePairs.asSequence().flatMap { it.resourceTypeHintsRecursively() })
       .filter { definitionPath -> canonicalMatches(definitionPath.canonical, definitionCanonical) }
       .map(DefinitionPath::resourceType)
       .distinct()
@@ -64,30 +68,13 @@ internal fun inferResourceType(
   )
 }
 
-private fun collectResourceTypeHints(
-  questionnaire: Questionnaire,
-  scopeQuestionnaireItem: Questionnaire.Item?,
-  scopePairs: List<QuestionnaireItemResponsePair>,
-): Sequence<DefinitionPath> = sequence {
-  if (scopeQuestionnaireItem == null) {
-    yieldAll(
-      questionnaire.extension.definitionExtractValueDefinitions.asSequence().map { it.definition }
-    )
-  }
-  scopePairs.forEach { pair -> yieldAll(pair.resourceTypeHintsRecursively()) }
-}
-
 private fun QuestionnaireItemResponsePair.resourceTypeHintsRecursively(): Sequence<DefinitionPath> =
   sequence {
-    questionnaireItem.definition?.value?.let(::parseDefinitionPath)?.let { definitionPath ->
-      yield(definitionPath)
+    definitionPath?.let { yield(it) }
+    yieldAll(definitionExtractValues.map { it.definition })
+    scopeInstances.forEach { instance ->
+      instance.children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively()) }
     }
-    yieldAll(
-      questionnaireItem.extension.definitionExtractValueDefinitions.asSequence().map {
-        it.definition
-      }
-    )
-    children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively()) }
   }
 
 internal fun resourceDescriptor(resourceType: String): SerialDescriptor =

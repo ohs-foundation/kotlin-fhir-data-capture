@@ -15,7 +15,10 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
+import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
+import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
@@ -23,8 +26,10 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
  * Aligns Questionnaire items with their QuestionnaireResponse counterparts before extraction.
  *
  * The definition-based spec expects traversal to follow the Questionnaire structure from the root
- * through each item. Repeating groups are expanded here so each repetition can establish its own
- * extraction scope and collection/backbone anchor.
+ * through each item. Repeating groups are split into one pair per repetition and repeating
+ * questions into one instance per answer, so each can establish its own extraction scope,
+ * collection/backbone anchor and `extractAllocateId` ids. [responseItems] must have repeated groups
+ * packed (see `packRepeatedGroups`).
  */
 internal fun alignQuestionnaireItemsWithResponseItems(
   questionnaireItems: List<Questionnaire.Item>,
@@ -32,54 +37,67 @@ internal fun alignQuestionnaireItemsWithResponseItems(
 ): List<QuestionnaireItemResponsePair> {
   val responseItemsByLinkId = responseItems.groupBy { it.linkId.value.orEmpty() }
   return questionnaireItems.flatMap { questionnaireItem ->
-    val itemLinkId = questionnaireItem.linkId.value.orEmpty()
-    val matchingResponseItems = responseItemsByLinkId[itemLinkId].orEmpty()
-    if (questionnaireItem.isRepeatedGroup) {
-      matchingResponseItems.flatMap { responseItem ->
-        responseItem.answer.map { answer ->
-          val syntheticResponseItem =
-            responseItem
-              .toBuilder()
-              .apply {
-                this.answer = mutableListOf()
-                this.item = answer.item.map { it.toBuilder() }.toMutableList()
-              }
-              .build()
+    val matchingResponseItems =
+      responseItemsByLinkId[questionnaireItem.linkId.value.orEmpty()].orEmpty()
+    when {
+      questionnaireItem.isRepeatedGroup ->
+        matchingResponseItems
+          .flatMap { it.splitPackedRepetitions() }
+          .map { repetition -> instancePair(questionnaireItem, repetition, repetition.item) }
+
+      questionnaireItem.repeats?.value == true ->
+        matchingResponseItems.map { responseItem ->
           QuestionnaireItemResponsePair(
             questionnaireItem = questionnaireItem,
-            responseItem = syntheticResponseItem,
-            children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, answer.item),
+            responseItem = responseItem,
+            children = emptyList(),
+            answerInstances =
+              responseItem.splitByAnswer().map { answerItem ->
+                instancePair(questionnaireItem, answerItem, answerItem.item)
+              },
+            allocatedIds = emptyMap(),
           )
         }
-      }
-    } else {
-      matchingResponseItems.map { responseItem ->
-        val childResponseItems =
-          when {
-            questionnaireItem.isGroup() -> responseItem.item
-            questionnaireItem.item.isNotEmpty() -> responseItem.answer.flatMap { it.item }
-            else -> emptyList()
-          }
-        QuestionnaireItemResponsePair(
-          questionnaireItem = questionnaireItem,
-          responseItem = responseItem,
-          children =
-            alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, childResponseItems),
-        )
-      }
+
+      else ->
+        matchingResponseItems.map { responseItem ->
+          val childResponseItems =
+            if (questionnaireItem.isGroup()) {
+              responseItem.item
+            } else {
+              responseItem.answer.flatMap { it.item }
+            }
+          instancePair(questionnaireItem, responseItem, childResponseItems)
+        }
     }
   }
 }
 
-internal fun hasResponseContent(item: QuestionnaireResponse.Item): Boolean {
-  if (item.answer.any { it.value != null }) {
-    return true
+/** A pair for one item instance, with its children aligned and its own `extractAllocateId` ids. */
+private fun instancePair(
+  questionnaireItem: Questionnaire.Item,
+  responseItem: QuestionnaireResponse.Item,
+  childResponseItems: List<QuestionnaireResponse.Item>,
+) =
+  QuestionnaireItemResponsePair(
+    questionnaireItem = questionnaireItem,
+    responseItem = responseItem,
+    children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, childResponseItems),
+    answerInstances = emptyList(),
+    allocatedIds =
+      questionnaireItem.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() },
+  )
+
+/** Splits a packed repeated group into one item per repetition, holding that repetition's items. */
+private fun QuestionnaireResponse.Item.splitPackedRepetitions(): List<QuestionnaireResponse.Item> =
+  answer.map { repetition ->
+    toBuilder()
+      .apply {
+        answer = mutableListOf()
+        item = repetition.item.map { it.toBuilder() }.toMutableList()
+      }
+      .build()
   }
-  if (item.item.any(::hasResponseContent)) {
-    return true
-  }
-  return item.answer.any { answer -> answer.item.any(::hasResponseContent) }
-}
 
 internal fun Questionnaire.Item.isGroup(): Boolean =
   type.value == Questionnaire.QuestionnaireItemType.Group

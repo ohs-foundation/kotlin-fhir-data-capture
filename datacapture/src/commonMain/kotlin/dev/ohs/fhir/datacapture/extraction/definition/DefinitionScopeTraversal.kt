@@ -17,8 +17,6 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.model.r4.Bundle
-import dev.ohs.fhir.model.r4.Questionnaire
-import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
  * Recursively finds nested `definitionExtract` scopes below the Questionnaire root.
@@ -30,128 +28,71 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
  */
 internal fun extractNestedDefinitionScopeEntries(
   pairs: List<QuestionnaireItemResponsePair>,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
+  inputs: ExtractionInputs,
   inheritedAllocateIds: Map<String, String>,
-  resolveProfileResourceType: ((String) -> String?)?,
 ): List<Bundle.Entry> =
   pairs.flatMap { pair ->
-    pair.scopeInstances().flatMap { instance ->
-      val instanceAllocateIds = inheritedAllocateIds + instance.allocatedIds
-
-      extractEntriesForDefinitionScopeInstance(
-        instance = instance,
-        questionnaire = questionnaire,
-        questionnaireResponse = questionnaireResponse,
-        inheritedAllocateIds = instanceAllocateIds,
-        resolveProfileResourceType = resolveProfileResourceType,
-      ) +
-        extractNestedDefinitionScopeEntries(
-          pairs = instance.children,
-          questionnaire = questionnaire,
-          questionnaireResponse = questionnaireResponse,
-          inheritedAllocateIds = instanceAllocateIds,
-          resolveProfileResourceType = resolveProfileResourceType,
-        )
+    pair.scopeInstances.flatMap { instance ->
+      val allocateIds = inheritedAllocateIds + instance.allocatedIds
+      extractEntriesForScopeInstance(instance, inputs, allocateIds) +
+        extractNestedDefinitionScopeEntries(instance.children, inputs, allocateIds)
     }
   }
 
-/**
- * Splits a repeating non-group item into one pair per answer, each with its own `extractAllocateId`
- * values and the child items nested under that answer. Per SDC, an id allocated on a repeating item
- * is new for each iteration, and both the item's own `definitionExtract` and the scopes nested
- * under the same answer must see it. Any other pair is a single instance.
- *
- * Repeating groups are already split per repetition by [alignQuestionnaireItemsWithResponseItems].
- */
-private fun QuestionnaireItemResponsePair.scopeInstances(): List<QuestionnaireItemResponsePair> {
-  if (questionnaireItem.repeats?.value != true || questionnaireItem.isGroup()) {
-    return listOf(this)
-  }
-  return responseItem.answer.map { answer ->
-    QuestionnaireItemResponsePair(
-      questionnaireItem = questionnaireItem,
-      responseItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            this.answer = mutableListOf(answer.toBuilder())
-            this.item = mutableListOf()
-          }
-          .build(),
-      children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, answer.item),
-    )
-  }
-}
-
-private fun extractEntriesForDefinitionScopeInstance(
+private fun extractEntriesForScopeInstance(
   instance: QuestionnaireItemResponsePair,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  inheritedAllocateIds: Map<String, String>,
-  resolveProfileResourceType: ((String) -> String?)?,
+  inputs: ExtractionInputs,
+  allocateIds: Map<String, String>,
 ): List<Bundle.Entry> {
-  if (!hasResponseContent(instance.responseItem)) {
+  if (!instance.hasContent) {
     return emptyList()
   }
-  return instance.questionnaireItem.definitionExtractExtensions.mapNotNull { definitionExtract ->
+  val scope =
+    ExpressionScope(
+      inputs = inputs,
+      base = instance.responseItem,
+      questionnaireItem = instance.questionnaireItem,
+      allocateIds = allocateIds,
+    )
+  return instance.definitionExtracts.mapNotNull { definitionExtract ->
     materializeValidEntryOrNull(
       scopeDescription =
         "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'"
     ) {
-      extractBundleEntryForDefinitionScope(
-        definitionExtract = definitionExtract,
-        questionnaire = questionnaire,
-        questionnaireResponse = questionnaireResponse,
-        scopeBase = instance.responseItem,
-        scopeQuestionnaireItem = instance.questionnaireItem,
-        scopePairs = listOf(instance),
-        inheritedAllocateIds = inheritedAllocateIds,
-        resolveProfileResourceType = resolveProfileResourceType,
-      )
+      extractBundleEntryForDefinitionScope(definitionExtract, scope, listOf(instance))
     }
   }
 }
 
 /**
- * Applies one aligned Questionnaire/QuestionnaireResponse item pair to the current resource scope.
+ * Applies one aligned Questionnaire/QuestionnaireResponse item pair to [resource].
  *
- * If the item's `Questionnaire.item.definition` belongs to the current `definitionExtract`
- * canonical, its answers populate the matching StructureDefinition path. Group items act as anchors
- * for repeated backbone/collection elements so descendant answers land in the same extracted object
- * instance, as described by the SDC parent/child matching rules.
+ * If the item's `Questionnaire.item.definition` belongs to the resource's canonical, its answers
+ * populate the matching StructureDefinition path. Group items act as anchors for repeated
+ * backbone/collection elements so descendant answers land in the same extracted object instance, as
+ * described by the SDC parent/child matching rules.
  */
 internal fun applyQuestionnairePairToDefinitionScope(
   pair: QuestionnaireItemResponsePair,
-  questionnaire: Questionnaire,
-  questionnaireResponse: QuestionnaireResponse,
-  scopeCanonical: String,
+  resource: ScopeResource,
+  inputs: ExtractionInputs,
   inheritedAllocateIds: Map<String, String>,
-  rootAnchor: AnchorContext,
   parentAnchor: AnchorContext,
 ) {
-  if (!hasResponseContent(pair.responseItem)) {
+  if (!pair.hasContent) {
     return
   }
 
-  val pairAllocateIds = inheritedAllocateIds + pair.allocatedIds
-
+  val allocateIds = inheritedAllocateIds + pair.allocatedIds
   val definitionPath =
-    pair.questionnaireItem.definition?.value?.let(::parseDefinitionPath)?.takeIf {
-      canonicalMatches(it.canonical, scopeCanonical)
-    }
+    pair.definitionPath?.takeIf { canonicalMatches(it.canonical, resource.canonical) }
   val directAnchor =
     definitionPath?.let { path ->
-      val anchorPath =
-        computeItemAnchorPath(
-          questionnaireItem = pair.questionnaireItem,
-          fullPath = path.pathSegments,
-        )
-
+      val anchorPath = computeItemAnchorPath(pair.questionnaireItem, path.pathSegments)
       // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate`
       // inside a `Patient.name` group) is anchored at the resource root instead.
       val baseAnchor =
-        if (anchorPath.startsWithPath(parentAnchor.path)) parentAnchor else rootAnchor
+        if (anchorPath.startsWithPath(parentAnchor.path)) parentAnchor else resource.root
       if (anchorPath == baseAnchor.path) {
         baseAnchor
       } else {
@@ -167,7 +108,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
     val answerValues = pair.responseItem.answer.mapNotNull { it.elementValue }
     if (answerValues.isNotEmpty()) {
       writeValuesToDefinitionPath(
-        anchor = directAnchor ?: rootAnchor,
+        anchor = directAnchor ?: resource.root,
         fullPath = definitionPath.pathSegments,
         rawValues = answerValues,
         failOnMultipleValuesForSingularElement = true,
@@ -176,36 +117,23 @@ internal fun applyQuestionnairePairToDefinitionScope(
   }
 
   applyDefinitionExtractValueDirectives(
-    sourceExtensions = pair.questionnaireItem.extension,
-    scopeCanonical = scopeCanonical,
-    questionnaire = questionnaire,
-    questionnaireResponse = questionnaireResponse,
-    base = pair.responseItem,
-    questionnaireItem = pair.questionnaireItem,
-    responseItem = pair.responseItem,
-    allocateIds = pairAllocateIds,
-    rootAnchor = rootAnchor,
+    directives = pair.definitionExtractValues,
+    resource = resource,
+    scope = ExpressionScope(inputs, pair.responseItem, pair.questionnaireItem, allocateIds),
     parentAnchor = parentAnchor,
     directAnchor = directAnchor,
   )
 
-  pair.children.forEach {
-    if (it.questionnaireItem.startsOwnScopeFor(scopeCanonical)) return@forEach
-    applyQuestionnairePairToDefinitionScope(
-      pair = it,
-      questionnaire = questionnaire,
-      questionnaireResponse = questionnaireResponse,
-      scopeCanonical = scopeCanonical,
-      inheritedAllocateIds = pairAllocateIds,
-      rootAnchor = rootAnchor,
-      parentAnchor = directAnchor ?: parentAnchor,
-    )
+  for (instance in pair.scopeInstances) {
+    for (child in instance.children) {
+      if (child.startsOwnScopeFor(resource.canonical)) continue
+      applyQuestionnairePairToDefinitionScope(
+        pair = child,
+        resource = resource,
+        inputs = inputs,
+        inheritedAllocateIds = allocateIds + instance.allocatedIds,
+        parentAnchor = directAnchor ?: parentAnchor,
+      )
+    }
   }
 }
-
-/**
- * True when this item declares its own `definitionExtract` for [scopeCanonical]. Such an item
- * creates a separate resource, so an enclosing scope for the same canonical must not walk into it.
- */
-internal fun Questionnaire.Item.startsOwnScopeFor(scopeCanonical: String): Boolean =
-  definitionExtractExtensions.any { canonicalMatches(it.definition, scopeCanonical) }
