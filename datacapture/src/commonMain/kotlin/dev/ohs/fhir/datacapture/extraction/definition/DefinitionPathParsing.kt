@@ -139,9 +139,17 @@ private fun normalizeDefinitionSegment(segment: String): String =
     else -> segment.replace("[x]", "")
   }
 
-/** True when two `definitionExtract`/`item.definition` canonicals refer to the same profile. */
+/** The URL of this canonical reference, without its `|version` suffix. */
+internal val String.canonicalUrl: String
+  get() = substringBefore('|')
+
+/** The version of this canonical reference (`url|version`), or null when it has none. */
+internal val String.canonicalVersion: String?
+  get() = substringAfter('|', missingDelimiterValue = "").ifEmpty { null }
+
+/** True when two canonicals refer to the same resource, ignoring their versions. */
 internal fun canonicalMatches(left: String, right: String): Boolean =
-  left.substringBefore("|") == right.substringBefore("|")
+  left.canonicalUrl == right.canonicalUrl
 
 internal fun computeItemAnchorPath(
   questionnaireItem: Questionnaire.Item,

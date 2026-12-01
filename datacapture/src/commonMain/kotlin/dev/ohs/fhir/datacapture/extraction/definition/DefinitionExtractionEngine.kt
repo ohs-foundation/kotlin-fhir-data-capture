@@ -140,7 +140,7 @@ object DefinitionExtractionEngine {
     val questionnaireUrl = questionnaire.url?.value
     // SDC recommends a versioned `QuestionnaireResponse.questionnaire` (`url|version`). Compare the
     // URLs without version, and the versions only when both sides state one.
-    val responseVersion = responseCanonical.substringAfter('|', "").takeIf { it.isNotEmpty() }
+    val responseVersion = responseCanonical.canonicalVersion
     val questionnaireVersion = questionnaire.version?.value
     require(
       questionnaireUrl != null &&

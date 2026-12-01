@@ -29,8 +29,7 @@ internal fun inferResourceType(
   scopePairs: List<QuestionnaireItemResponsePair>,
   resolveProfileResourceType: ((String) -> String?)?,
 ): String {
-  val canonicalWithoutVersion = definitionCanonical.substringBefore("|")
-  val coreCandidate = canonicalWithoutVersion.substringAfterLast("/")
+  val coreCandidate = definitionCanonical.canonicalUrl.substringAfterLast("/")
   if (isSupportedResourceType(coreCandidate)) {
     return coreCandidate
   }
@@ -105,9 +104,7 @@ internal fun addProfileIfNeeded(
   definitionCanonical: String,
   resourceType: String,
 ) {
-  val canonicalWithoutVersion = definitionCanonical.substringBefore("|")
-  val coreCanonical = "$CORE_STRUCTURE_DEFINITION_BASE$resourceType"
-  if (canonicalWithoutVersion == coreCanonical) {
+  if (definitionCanonical.canonicalUrl == "$CORE_STRUCTURE_DEFINITION_BASE$resourceType") {
     return
   }
   val metaNode =
