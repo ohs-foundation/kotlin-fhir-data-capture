@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -188,7 +189,8 @@ private fun buildRequestJson(
  *
  * The SDC guide says extraction errors should be logged and processing should continue as though
  * the failed query or directive produced no data. This helper keeps that behavior localized to one
- * resource scope instead of failing the whole extraction transaction.
+ * resource scope instead of failing the whole extraction transaction. An
+ * [InvalidExtractionInputException] still fails the whole extraction.
  */
 internal inline fun materializeValidEntryOrNull(
   scopeDescription: String,
@@ -198,6 +200,8 @@ internal inline fun materializeValidEntryOrNull(
     val entryJson = block()
     json.decodeFromJsonElement(Bundle.Entry.serializer(), entryJson)
     entryJson
+  } catch (exception: InvalidExtractionInputException) {
+    throw exception
   } catch (throwable: Throwable) {
     Logger.w(
       "Skipping definition-based extraction for $scopeDescription because it could not be fully materialized.",

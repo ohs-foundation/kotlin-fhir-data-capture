@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.fhirpath.types.FhirPathDate
 import dev.ohs.fhir.fhirpath.types.FhirPathDateTime
@@ -57,6 +58,7 @@ internal fun writeValuesToDefinitionPath(
   anchor: AnchorContext,
   fullPath: List<String>,
   rawValues: List<Any>,
+  failOnMultipleValuesForSingularElement: Boolean = false,
 ) {
   val relativePath = fullPath.drop(anchor.path.size)
   if (relativePath.isEmpty()) {
@@ -87,12 +89,16 @@ internal fun writeValuesToDefinitionPath(
     return
   }
 
-  /**
-   * Cardinality 0..1/1..1 elements can only hold one value. If the QuestionnaireResponse supplied
-   * more than one answer for a singular element, keep the first-in-document-order value (consistent
-   * with how repeated groups/answers are otherwise ordered) and warn instead of failing extraction
-   * of the whole resource.
-   */
+  // Cardinality 0..1/1..1 elements can only hold one value. SDC treats several answers for a
+  // single-value element as an error, so with `failOnMultipleValuesForSingularElement` the whole
+  // extraction fails. Otherwise (several values from a `definitionExtractValue` expression) keep
+  // the first value and warn.
+  if (rawValues.size > 1 && failOnMultipleValuesForSingularElement) {
+    throw InvalidExtractionInputException(
+      "Element '${fullPath.joinToString(".")}' holds a single value but received " +
+        "${rawValues.size} answers."
+    )
+  }
   val singularElementValue =
     if (rawValues.size > 1) {
       Logger.w(

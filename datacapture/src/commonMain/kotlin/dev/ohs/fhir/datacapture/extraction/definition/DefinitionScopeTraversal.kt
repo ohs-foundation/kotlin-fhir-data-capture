@@ -171,6 +171,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
         anchor = directAnchor ?: rootAnchor,
         fullPath = definitionPath.pathSegments,
         rawValues = answerValues,
+        failOnMultipleValuesForSingularElement = true,
       )
     }
   }

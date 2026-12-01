@@ -69,6 +69,10 @@ object DefinitionExtractionEngine {
    * `item.definition` or `definitionExtractValue.definition` hints are not present, callers can
    * provide [resolveProfileResourceType] to map that canonical to a supported base resource type
    * such as `Observation`.
+   *
+   * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the Questionnaire or
+   *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
+   *   element. Other extraction errors are logged and skip only the affected resource or value.
    */
   fun extractByDefinition(
     questionnaire: Questionnaire,

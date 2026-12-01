@@ -38,7 +38,7 @@ class DefinitionExtractionEngineTest {
   }
 
   @Test
-  fun keepsFirstValueAndWarnsWhenSingularFieldReceivesMultipleAnswers() = runTest {
+  fun failsWhenSingularElementReceivesMultipleAnswers() = runTest {
     val questionnaire =
       questionnaire(
         """
@@ -125,36 +125,16 @@ class DefinitionExtractionEngineTest {
       """
       )
 
-    val result =
-      DefinitionExtractionEngine.extractByDefinition(
-        questionnaire = questionnaire,
-        questionnaireResponse = questionnaireResponse,
-      )
-
-    // A cardinality overflow on one singular field must not drop the whole resource.
-    assertEquals(1, result.entry.size)
-
-    val patientEntry = bundleEntryObjects(result).single()
-    assertEquals("Patient", resourceType(patientEntry))
-
-    val patientResource = resourceOf(patientEntry)
-
-    // Sibling fields written before/after the overflowing one must still be present.
-    assertEquals(
-      "Doe",
-      patientResource
-        .getValue("name")
-        .jsonArray
-        .single()
-        .jsonObject
-        .getValue("family")
-        .jsonPrimitive
-        .content,
-    )
-    assertEquals("female", patientResource.getValue("gender").jsonPrimitive.content)
-
-    // First value wins for the overflowing singular field; the second is dropped, not thrown.
-    assertEquals("1980-01-02", patientResource.getValue("birthDate").jsonPrimitive.content)
+    // SDC: multiple answers mapped into a single-value element are an error. The response does not
+    // match the Questionnaire, so the whole extraction fails.
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        DefinitionExtractionEngine.extractByDefinition(
+          questionnaire = questionnaire,
+          questionnaireResponse = questionnaireResponse,
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("birthDate"), exception.message)
   }
 
   @Test
