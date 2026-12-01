@@ -928,6 +928,112 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun promotesCodingAnswerToCodeableConceptForChoiceWithoutCodingVariant() = runTest {
+    val questionnaire =
+      questionnaire(
+        """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/smoking",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "observation",
+            "type": "group",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+                "extension": [
+                  {
+                    "url": "definition",
+                    "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Observation"
+                  }
+                ]
+              }
+            ],
+            "item": [
+              {
+                "linkId": "status",
+                "type": "string",
+                "definition": "http://hl7.org/fhir/StructureDefinition/Observation#Observation.status"
+              },
+              {
+                "linkId": "code",
+                "type": "string",
+                "definition": "http://hl7.org/fhir/StructureDefinition/Observation#Observation.code.text"
+              },
+              {
+                "linkId": "smoking-status",
+                "type": "choice",
+                "definition": "http://hl7.org/fhir/StructureDefinition/Observation#Observation.value[x]"
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "questionnaire": "https://ohs.dev/fhir/Questionnaire/smoking",
+        "status": "completed",
+        "item": [
+          {
+            "linkId": "observation",
+            "item": [
+              {
+                "linkId": "status",
+                "answer": [ { "valueString": "final" } ]
+              },
+              {
+                "linkId": "code",
+                "answer": [ { "valueString": "Smoking status" } ]
+              },
+              {
+                "linkId": "smoking-status",
+                "answer": [
+                  {
+                    "valueCoding": {
+                      "system": "http://snomed.info/sct",
+                      "code": "266919005",
+                      "display": "Never smoked tobacco"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+
+    val result =
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = questionnaire,
+        questionnaireResponse = questionnaireResponse,
+      )
+
+    val observation = resourceOf(bundleEntryObjects(result).single())
+    assertEquals("Observation", observation.getValue("resourceType").jsonPrimitive.content)
+    assertTrue("valueCoding" !in observation, "R4 Observation has no valueCoding")
+    val coding =
+      observation
+        .getValue("valueCodeableConcept")
+        .jsonObject
+        .getValue("coding")
+        .jsonArray
+        .single()
+        .jsonObject
+    assertEquals("http://snomed.info/sct", coding.getValue("system").jsonPrimitive.content)
+    assertEquals("266919005", coding.getValue("code").jsonPrimitive.content)
+    assertEquals("Never smoked tobacco", coding.getValue("display").jsonPrimitive.content)
+  }
+
   private fun fullUrlOf(entry: JsonObject): String = entry.getValue("fullUrl").jsonPrimitive.content
 
   private fun subjectReferenceOf(entry: JsonObject): String =

@@ -292,12 +292,9 @@ private fun resolveChoiceChildName(
 ): String {
   val rawValue =
     rawValues.firstOrNull() ?: error("Cannot resolve choice for '$fieldName' without a value.")
-  val suffix = choiceTypeSuffix(rawValue)
-  val candidate = "$fieldName$suffix"
-  require(descriptor.getElementIndex(candidate) != CompositeDecoder.UNKNOWN_NAME) {
-    "Choice field '$fieldName' does not support value type '$suffix'."
+  return pickChoiceChildName(fieldName, rawValue) { candidate ->
+    descriptor.getElementIndex(candidate) != CompositeDecoder.UNKNOWN_NAME
   }
-  return candidate
 }
 
 private fun resolveFlatChoiceChildName(
@@ -307,12 +304,25 @@ private fun resolveFlatChoiceChildName(
 ): String {
   val rawValue =
     rawValues.firstOrNull() ?: error("Cannot resolve choice for '$fieldName' without a value.")
+  return pickChoiceChildName(fieldName, rawValue) { candidate -> candidate in candidateNames }
+}
+
+/**
+ * Picks the choice variant for [rawValue]. A `Coding` falls back to `CodeableConcept` when the
+ * choice has no `Coding` variant (e.g. R4 `Observation.value[x]`), so a `choice` answer can be
+ * written there; [encodeValueForField] then wraps the Coding.
+ */
+private fun pickChoiceChildName(
+  fieldName: String,
+  rawValue: Any,
+  isSupported: (String) -> Boolean,
+): String {
   val suffix = choiceTypeSuffix(rawValue)
-  val candidate = "$fieldName$suffix"
-  require(candidate in candidateNames) {
-    "Choice field '$fieldName' does not support value type '$suffix'."
-  }
-  return candidate
+  val suffixes = if (rawValue is Coding) listOf(suffix, "CodeableConcept") else listOf(suffix)
+  return suffixes.map { "$fieldName$it" }.firstOrNull(isSupported)
+    ?: throw IllegalArgumentException(
+      "Choice field '$fieldName' does not support value type '$suffix'."
+    )
 }
 
 private fun choiceTypeSuffix(rawValue: Any): String =
