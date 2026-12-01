@@ -21,6 +21,7 @@ import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
@@ -1034,6 +1035,84 @@ class DefinitionExtractionEngineTest {
     assertEquals("Never smoked tobacco", coding.getValue("display").jsonPrimitive.content)
   }
 
+  @Test
+  fun acceptsVersionedQuestionnaireCanonicalOnResponse() = runTest {
+    val result =
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = familyNameQuestionnaire(version = "1.0"),
+        questionnaireResponse =
+          familyNameResponse(questionnaireCanonical = "https://ohs.dev/fhir/Questionnaire/q|1.0"),
+      )
+
+    assertEquals("Patient", resourceType(bundleEntryObjects(result).single()))
+  }
+
+  @Test
+  fun acceptsVersionedResponseCanonicalWhenQuestionnaireHasNoVersion() = runTest {
+    val result =
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = familyNameQuestionnaire(version = null),
+        questionnaireResponse =
+          familyNameResponse(questionnaireCanonical = "https://ohs.dev/fhir/Questionnaire/q|1.0"),
+      )
+
+    assertEquals("Patient", resourceType(bundleEntryObjects(result).single()))
+  }
+
+  @Test
+  fun rejectsResponseForDifferentQuestionnaireVersion() = runTest {
+    assertFailsWith<IllegalArgumentException> {
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = familyNameQuestionnaire(version = "2.0"),
+        questionnaireResponse =
+          familyNameResponse(questionnaireCanonical = "https://ohs.dev/fhir/Questionnaire/q|1.0"),
+      )
+    }
+  }
+
+  private fun familyNameQuestionnaire(version: String?): Questionnaire =
+    questionnaire(
+      """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/q",
+        ${version?.let { "\"version\": \"$it\"," }.orEmpty()}
+        "status": "active",
+        "item": [
+          {
+            "linkId": "patient",
+            "type": "group",
+            "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+            "item": [
+              {
+                "linkId": "family",
+                "type": "string",
+                "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+              }
+            ]
+          }
+        ]
+      }
+      """
+    )
+
+  private fun familyNameResponse(questionnaireCanonical: String): QuestionnaireResponse =
+    questionnaireResponse(
+      """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "questionnaire": "$questionnaireCanonical",
+        "status": "completed",
+        "item": [
+          {
+            "linkId": "patient",
+            "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ]
+          }
+        ]
+      }
+      """
+    )
+
   private fun fullUrlOf(entry: JsonObject): String = entry.getValue("fullUrl").jsonPrimitive.content
 
   private fun subjectReferenceOf(entry: JsonObject): String =
@@ -1065,4 +1144,16 @@ class DefinitionExtractionEngineTest {
     resourceOf(entry).getValue("resourceType").jsonPrimitive.content
 
   private fun resourceOf(entry: JsonObject): JsonObject = entry.getValue("resource").jsonObject
+
+  private companion object {
+    const val PATIENT_DEFINITION_EXTRACT =
+      """
+      {
+        "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+        "extension": [
+          { "url": "definition", "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Patient" }
+        ]
+      }
+      """
+  }
 }

@@ -132,9 +132,18 @@ object DefinitionExtractionEngine {
     questionnaire: Questionnaire,
     questionnaireResponse: QuestionnaireResponse,
   ) {
+    val responseCanonical = questionnaireResponse.questionnaire?.value ?: return
+    val questionnaireUrl = questionnaire.url?.value
+    // SDC recommends a versioned `QuestionnaireResponse.questionnaire` (`url|version`). Compare the
+    // URLs without version, and the versions only when both sides state one.
+    val responseVersion = responseCanonical.substringAfter('|', "").takeIf { it.isNotEmpty() }
+    val questionnaireVersion = questionnaire.version?.value
     require(
-      questionnaireResponse.questionnaire?.value == null ||
-        questionnaireResponse.questionnaire?.value == questionnaire.url?.value
+      questionnaireUrl != null &&
+        canonicalMatches(responseCanonical, questionnaireUrl) &&
+        (responseVersion == null ||
+          questionnaireVersion == null ||
+          responseVersion == questionnaireVersion)
     ) {
       "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire ${questionnaireResponse.questionnaire?.value})"
     }
