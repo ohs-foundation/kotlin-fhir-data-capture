@@ -37,6 +37,7 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,7 +80,9 @@ internal fun writeValuesToDefinitionPath(
     val existingArray = currentNode.values[leafName] as? MutableJsonArray
     val targetArray = existingArray ?: MutableJsonArray().also { currentNode.values[leafName] = it }
     for (rawValue in rawValues) {
-      targetArray.values.add(MutableJsonLiteral(encodeValueForField(rawValue, elementDescriptor)))
+      targetArray.values.add(
+        encodeValueForField(rawValue, elementDescriptor).toMutableJsonValue(elementDescriptor)
+      )
     }
     return
   }
@@ -101,8 +104,37 @@ internal fun writeValuesToDefinitionPath(
       rawValues.single()
     }
   currentNode.values[leafName] =
-    MutableJsonLiteral(encodeValueForField(singularElementValue, leafFieldInfo.descriptor))
+    encodeValueForField(singularElementValue, leafFieldInfo.descriptor)
+      .toMutableJsonValue(leafFieldInfo.descriptor)
 }
+
+/**
+ * Converts an encoded value for a field of [descriptor] into the mutable tree. Complex values
+ * become [MutableJsonObject]s, so a later write to one of their children (e.g. `maritalStatus.text`
+ * after a fixed `maritalStatus`) merges into the value instead of replacing it.
+ */
+private fun JsonElement.toMutableJsonValue(descriptor: SerialDescriptor): MutableJsonValue =
+  when {
+    this is JsonObject && descriptor.kind == StructureKind.CLASS ->
+      MutableJsonObject(descriptor).also { node ->
+        for ((key, child) in this) {
+          val index = descriptor.getElementIndex(key)
+          node.values[key] =
+            if (index == CompositeDecoder.UNKNOWN_NAME) {
+              MutableJsonLiteral(child)
+            } else {
+              child.toMutableJsonValue(descriptor.getElementDescriptor(index))
+            }
+        }
+      }
+
+    this is JsonArray && descriptor.kind == StructureKind.LIST ->
+      MutableJsonArray(
+        mapTo(mutableListOf()) { it.toMutableJsonValue(descriptor.getElementDescriptor(0)) }
+      )
+
+    else -> MutableJsonLiteral(this)
+  }
 
 private fun encodeValueForField(rawValue: Any, fieldDescriptor: SerialDescriptor): JsonElement {
   // Promotions: bare value -> a structurally different but compatible target field.

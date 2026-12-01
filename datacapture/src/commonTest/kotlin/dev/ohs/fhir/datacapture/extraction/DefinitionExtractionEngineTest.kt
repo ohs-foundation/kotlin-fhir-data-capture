@@ -1453,6 +1453,98 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun mergesItemAnswersIntoFixedComplexValues() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            questionnaireJson =
+              """
+            {
+              "resourceType": "Questionnaire",
+              "url": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "active",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "type": "group",
+                  "extension": [
+                    $PATIENT_DEFINITION_EXTRACT,
+                    ${fixedDefinitionExtractValue(
+            "Patient#Patient.maritalStatus",
+            """"valueCodeableConcept": { "coding": [ { "code": "M" } ] }""",
+          )},
+                    ${fixedDefinitionExtractValue(
+            "Patient#Patient.identifier.system",
+            """"valueUri": "https://ohs.dev/mrn"""",
+          )}
+                  ],
+                  "item": [
+                    {
+                      "linkId": "marital-text",
+                      "type": "string",
+                      "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.maritalStatus.text"
+                    },
+                    {
+                      "linkId": "mrn",
+                      "type": "string",
+                      "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.identifier.value"
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+            responseJson =
+              """
+            {
+              "resourceType": "QuestionnaireResponse",
+              "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "completed",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "item": [
+                    { "linkId": "marital-text", "answer": [ { "valueString": "Married" } ] },
+                    { "linkId": "mrn", "answer": [ { "valueString": "12345" } ] }
+                  ]
+                }
+              ]
+            }
+            """,
+          )
+          .single()
+      )
+
+    val maritalStatus = patient.getValue("maritalStatus").jsonObject
+    assertEquals("Married", maritalStatus.getValue("text").jsonPrimitive.content)
+    assertEquals(
+      "M",
+      maritalStatus
+        .getValue("coding")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("code")
+        .jsonPrimitive
+        .content,
+    )
+    val identifier = patient.getValue("identifier").jsonArray.single().jsonObject
+    assertEquals("https://ohs.dev/mrn", identifier.getValue("system").jsonPrimitive.content)
+    assertEquals("12345", identifier.getValue("value").jsonPrimitive.content)
+  }
+
+  private suspend fun extractEntries(
+    questionnaireJson: String,
+    responseJson: String,
+  ): List<JsonObject> =
+    bundleEntryObjects(
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = questionnaire(questionnaireJson),
+        questionnaireResponse = questionnaireResponse(responseJson),
+      )
+    )
+
   private fun familyNameQuestionnaire(version: String?): Questionnaire =
     questionnaire(
       """
