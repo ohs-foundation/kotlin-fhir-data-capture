@@ -111,6 +111,15 @@ internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
   )
 }
 
+/**
+ * Maps one segment of a StructureDefinition element id to the JSON field name it is written to.
+ * - A type slice on a choice element selects that type: `value[x]:valueQuantity` and
+ *   `value[x]:quantity` both become `valueQuantity`.
+ * - Any other slice name is dropped: `identifier:mrn` becomes `identifier`. Slice constraints such
+ *   as fixed values come from the profile, which this extractor does not read.
+ * - A bare choice element loses its `[x]`: `value[x]` becomes `value`, and the concrete type is
+ *   picked later from the value being written.
+ */
 private fun normalizeDefinitionSegment(segment: String): String =
   when {
     segment.contains("[x]:") -> {
