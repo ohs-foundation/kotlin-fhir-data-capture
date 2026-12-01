@@ -160,12 +160,14 @@ private fun encodeValueForField(rawValue: Any, fieldDescriptor: SerialDescriptor
     }
   }
 
+  // Answers arrive as FHIR `string` elements, expression results as Kotlin strings.
+  val stringValue = (rawValue as? FhirString)?.value ?: rawValue as? String
   if (
     fieldDescriptor.kind == StructureKind.CLASS &&
       isReferenceShaped(fieldDescriptor) &&
-      rawValue is String
+      stringValue != null
   ) {
-    return buildJsonObject { put("reference", JsonPrimitive(rawValue)) }
+    return buildJsonObject { put("reference", JsonPrimitive(stringValue)) }
   }
 
   // Encode once via the shared serializer, then flatten to a sub-field if the target is
