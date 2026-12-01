@@ -20,13 +20,10 @@ import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.packRepeatedGroups
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
-import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
+import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 
 internal const val EXTENSION_DEFINITION_EXTRACT_URL: String =
   "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract"
@@ -115,13 +112,7 @@ object DefinitionExtractionEngine {
       )
     }
 
-    val bundleJson = buildJsonObject {
-      put("resourceType", JsonPrimitive("Bundle"))
-      put("type", JsonPrimitive("transaction"))
-      put("entry", JsonArray(entries))
-    }
-
-    return FhirPathService.jsonToResource(bundleJson, "Bundle") as Bundle
+    return Bundle(type = Enumeration(value = Bundle.BundleType.Transaction), entry = entries)
   }
 
   private fun requireMatchingQuestionnaire(

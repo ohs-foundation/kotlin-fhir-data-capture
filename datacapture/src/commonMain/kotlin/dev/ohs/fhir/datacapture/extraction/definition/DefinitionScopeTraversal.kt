@@ -16,9 +16,9 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.elementValue
+import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
-import kotlinx.serialization.json.JsonObject
 
 /**
  * Recursively finds nested `definitionExtract` scopes below the Questionnaire root.
@@ -34,7 +34,7 @@ internal fun extractNestedDefinitionScopeEntries(
   questionnaireResponse: QuestionnaireResponse,
   inheritedAllocateIds: Map<String, String>,
   resolveProfileResourceType: ((String) -> String?)?,
-): List<JsonObject> =
+): List<Bundle.Entry> =
   pairs.flatMap { pair ->
     pair.scopeInstances().flatMap { instance ->
       val instanceAllocateIds = inheritedAllocateIds + instance.allocatedIds
@@ -90,7 +90,7 @@ private fun extractEntriesForDefinitionScopeInstance(
   questionnaireResponse: QuestionnaireResponse,
   inheritedAllocateIds: Map<String, String>,
   resolveProfileResourceType: ((String) -> String?)?,
-): List<JsonObject> {
+): List<Bundle.Entry> {
   if (!hasResponseContent(instance.responseItem)) {
     return emptyList()
   }

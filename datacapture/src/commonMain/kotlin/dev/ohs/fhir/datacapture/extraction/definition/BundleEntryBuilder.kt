@@ -185,7 +185,7 @@ private fun buildRequestJson(
 }
 
 /**
- * Adds an extracted entry only if it fully materializes as a valid `Bundle.entry`.
+ * Decodes an extracted entry, or returns null if it does not materialize as a valid `Bundle.entry`.
  *
  * The SDC guide says extraction errors should be logged and processing should continue as though
  * the failed query or directive produced no data. This helper keeps that behavior localized to one
@@ -195,11 +195,9 @@ private fun buildRequestJson(
 internal inline fun materializeValidEntryOrNull(
   scopeDescription: String,
   block: () -> JsonObject,
-): JsonObject? =
+): Bundle.Entry? =
   try {
-    val entryJson = block()
-    json.decodeFromJsonElement(Bundle.Entry.serializer(), entryJson)
-    entryJson
+    json.decodeFromJsonElement(Bundle.Entry.serializer(), block())
   } catch (exception: InvalidExtractionInputException) {
     throw exception
   } catch (throwable: Throwable) {
