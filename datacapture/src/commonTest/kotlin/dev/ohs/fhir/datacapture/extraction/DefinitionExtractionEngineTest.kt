@@ -1601,6 +1601,85 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun writesChildDefinitionOutsideParentGroupPathFromResourceRoot() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            questionnaireJson =
+              """
+            {
+              "resourceType": "Questionnaire",
+              "url": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "active",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "type": "group",
+                  "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+                  "item": [
+                    {
+                      "linkId": "name",
+                      "type": "group",
+                      "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name",
+                      "item": [
+                        {
+                          "linkId": "family",
+                          "type": "string",
+                          "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+                        },
+                        {
+                          "linkId": "birthDate",
+                          "type": "date",
+                          "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.birthDate"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+            responseJson =
+              """
+            {
+              "resourceType": "QuestionnaireResponse",
+              "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "completed",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "item": [
+                    {
+                      "linkId": "name",
+                      "item": [
+                        { "linkId": "family", "answer": [ { "valueString": "Doe" } ] },
+                        { "linkId": "birthDate", "answer": [ { "valueDate": "1980-01-02" } ] }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+          )
+          .single()
+      )
+
+    assertEquals(
+      "Doe",
+      patient
+        .getValue("name")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("family")
+        .jsonPrimitive
+        .content,
+    )
+    assertEquals("1980-01-02", patient.getValue("birthDate").jsonPrimitive.content)
+  }
+
   private suspend fun extractEntries(
     questionnaireJson: String,
     responseJson: String,

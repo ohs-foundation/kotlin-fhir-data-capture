@@ -148,11 +148,15 @@ internal fun applyQuestionnairePairToDefinitionScope(
           fullPath = path.pathSegments,
         )
 
-      if (anchorPath == parentAnchor.path) {
-        parentAnchor
+      // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate`
+      // inside a `Patient.name` group) is anchored at the resource root instead.
+      val baseAnchor =
+        if (anchorPath.startsWithPath(parentAnchor.path)) parentAnchor else rootAnchor
+      if (anchorPath == baseAnchor.path) {
+        baseAnchor
       } else {
         ensureDefinitionPathAnchor(
-          parentAnchor = parentAnchor,
+          parentAnchor = baseAnchor,
           anchorPath = anchorPath,
           appendFinalListElement = pair.questionnaireItem.isGroup(),
         )
