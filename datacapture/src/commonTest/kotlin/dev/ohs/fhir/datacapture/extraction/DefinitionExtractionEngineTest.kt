@@ -1795,6 +1795,607 @@ class DefinitionExtractionEngineTest {
     assertTrue(exception.message.orEmpty().contains("'#'"), exception.message)
   }
 
+  @Test
+  fun itemLevelDefinitionExtractWithoutAnswersProducesNoResource() = runTest {
+    val entries =
+      extractEntries(
+        patientQuestionnaire(items = familyItem()),
+        response("""{ "linkId": "patient", "item": [ { "linkId": "family" } ] }"""),
+      )
+
+    assertTrue(entries.isEmpty())
+  }
+
+  @Test
+  fun matchesVersionedAndUnversionedCanonicalsInDefinitionExtractAndItemDefinition() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              definitionCanonical = "$CORE_PATIENT|4.0.1",
+              items =
+                """
+                { "linkId": "family", "type": "string", "definition": "$CORE_PATIENT|4.0.1#Patient.name.family" },
+                { "linkId": "birthDate", "type": "date", "definition": "$CORE_PATIENT#Patient.birthDate" }
+                """,
+            ),
+            response(
+              """
+              {
+                "linkId": "patient",
+                "item": [
+                  { "linkId": "family", "answer": [ { "valueString": "Doe" } ] },
+                  { "linkId": "birthDate", "answer": [ { "valueDate": "1980-01-02" } ] }
+                ]
+              }
+              """
+            ),
+          )
+          .single()
+      )
+
+    assertEquals("Doe", familyOf(patient))
+    assertEquals("1980-01-02", patient.getValue("birthDate").jsonPrimitive.content)
+    // The core Patient StructureDefinition is not a profile, so no meta.profile is added.
+    assertTrue("meta" !in patient)
+  }
+
+  @Test
+  fun infersCustomProfileResourceTypeFromDefinitionExtractValueHint() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              definitionCanonical = MY_PATIENT_PROFILE,
+              extensions =
+                """
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+                  "extension": [
+                    { "url": "definition", "valueUri": "$MY_PATIENT_PROFILE#Patient.active" },
+                    { "url": "fixed-value", "valueBoolean": true }
+                  ]
+                }
+                """,
+              items = """{ "linkId": "note", "type": "string" }""",
+            ),
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "note", "answer": [ { "valueString": "x" } ] } ] }"""
+            ),
+          )
+          .single()
+      )
+
+    assertEquals("Patient", patient.getValue("resourceType").jsonPrimitive.content)
+    assertEquals("true", patient.getValue("active").jsonPrimitive.content)
+    assertEquals(listOf(MY_PATIENT_PROFILE), profilesOf(patient))
+  }
+
+  @Test
+  fun resolvesCustomProfileResourceTypeWithResolverWhenNoHintExists() = runTest {
+    val result =
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire =
+          questionnaire(
+            patientQuestionnaire(
+              definitionCanonical = MY_PATIENT_PROFILE,
+              items = """{ "linkId": "note", "type": "string" }""",
+            )
+          ),
+        questionnaireResponse =
+          questionnaireResponse(
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "note", "answer": [ { "valueString": "x" } ] } ] }"""
+            )
+          ),
+        resolveProfileResourceType = { canonical ->
+          "Patient".takeIf { canonical == MY_PATIENT_PROFILE }
+        },
+      )
+
+    val patient = resourceOf(bundleEntryObjects(result).single())
+    assertEquals("Patient", patient.getValue("resourceType").jsonPrimitive.content)
+    assertEquals(listOf(MY_PATIENT_PROFILE), profilesOf(patient))
+  }
+
+  @Test
+  fun skipsResourceWithConflictingResourceTypeHints() = runTest {
+    val entries =
+      extractEntries(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "https://ohs.dev/fhir/Questionnaire/q",
+          "status": "active",
+          "item": [
+            {
+              "linkId": "conflict",
+              "type": "group",
+              "extension": [ ${definitionExtract(MY_PATIENT_PROFILE)} ],
+              "item": [
+                { "linkId": "a", "type": "string", "definition": "$MY_PATIENT_PROFILE#Patient.name.family" },
+                { "linkId": "b", "type": "string", "definition": "$MY_PATIENT_PROFILE#Observation.status" }
+              ]
+            },
+            {
+              "linkId": "patient",
+              "type": "group",
+              "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+              "item": [ ${familyItem()} ]
+            }
+          ]
+        }
+        """,
+        response(
+          """
+          {
+            "linkId": "conflict",
+            "item": [
+              { "linkId": "a", "answer": [ { "valueString": "Conflict" } ] },
+              { "linkId": "b", "answer": [ { "valueString": "final" } ] }
+            ]
+          },
+          { "linkId": "patient", "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ] }
+          """
+        ),
+      )
+
+    assertEquals(listOf("Doe"), entries.map { familyOf(resourceOf(it)) })
+  }
+
+  @Test
+  fun usesPutWithResourceIdWhenIdIsPopulatedAndPostOtherwise() = runTest {
+    val entries =
+      extractEntries(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "https://ohs.dev/fhir/Questionnaire/q",
+          "status": "active",
+          "item": [
+            {
+              "linkId": "existing",
+              "type": "group",
+              "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+              "item": [
+                { "linkId": "id", "type": "string", "definition": "$CORE_PATIENT#Patient.id" },
+                { "linkId": "existing-family", "type": "string", "definition": "$CORE_PATIENT#Patient.name.family" }
+              ]
+            },
+            {
+              "linkId": "new",
+              "type": "group",
+              "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+              "item": [
+                { "linkId": "new-family", "type": "string", "definition": "$CORE_PATIENT#Patient.name.family" }
+              ]
+            }
+          ]
+        }
+        """,
+        response(
+          """
+          {
+            "linkId": "existing",
+            "item": [
+              { "linkId": "id", "answer": [ { "valueString": "p1" } ] },
+              { "linkId": "existing-family", "answer": [ { "valueString": "Existing" } ] }
+            ]
+          },
+          { "linkId": "new", "item": [ { "linkId": "new-family", "answer": [ { "valueString": "New" } ] } ] }
+          """
+        ),
+      )
+
+    assertEquals(
+      listOf("PUT" to "Patient/p1", "POST" to "Patient"),
+      entries.map {
+        val request = it.getValue("request").jsonObject
+        request.getValue("method").jsonPrimitive.content to
+          request.getValue("url").jsonPrimitive.content
+      },
+    )
+    assertEquals("p1", resourceOf(entries.first()).getValue("id").jsonPrimitive.content)
+  }
+
+  @Test
+  fun evaluatesConditionalRequestFields() = runTest {
+    val request =
+      extractEntries(
+          patientQuestionnaire(
+            definitionExtractExtras =
+              """
+              { "url": "ifNoneMatch", "valueString": "'*'" },
+              { "url": "ifModifiedSince", "valueString": "'2026-01-02T03:04:05Z'" },
+              { "url": "ifMatch", "valueString": "'W/1'" },
+              { "url": "ifNoneExist", "valueString": "'family=' + item.where(linkId = 'family').answer.value.first()" }
+              """,
+            items = familyItem(),
+          ),
+          response(
+            """{ "linkId": "patient", "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ] }"""
+          ),
+        )
+        .single()
+        .getValue("request")
+        .jsonObject
+
+    assertEquals("*", request.getValue("ifNoneMatch").jsonPrimitive.content)
+    assertEquals("2026-01-02T03:04:05Z", request.getValue("ifModifiedSince").jsonPrimitive.content)
+    assertEquals("W/1", request.getValue("ifMatch").jsonPrimitive.content)
+    assertEquals("family=Doe", request.getValue("ifNoneExist").jsonPrimitive.content)
+  }
+
+  @Test
+  fun skipsDefinitionExtractValueWhoseExpressionIsEmpty() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              extensions =
+                definitionExtractValue(
+                  "Patient#Patient.gender",
+                  "item.where(linkId = 'missing').answer.value",
+                ),
+              items = familyItem(),
+            ),
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ] }"""
+            ),
+          )
+          .single()
+      )
+
+    assertEquals("Doe", familyOf(patient))
+    assertTrue("gender" !in patient)
+  }
+
+  @Test
+  fun resolvesChoiceTypesFromAnswerExplicitPathAndTypeSlice() = runTest {
+    val observations =
+      extractEntries(
+          """
+          {
+            "resourceType": "Questionnaire",
+            "url": "https://ohs.dev/fhir/Questionnaire/q",
+            "status": "active",
+            "item": [
+              ${observationGroup("inferred", "Observation.value[x]", "string")},
+              ${observationGroup("explicit", "Observation.valueQuantity", "quantity")},
+              ${observationGroup("slice", "Observation.value[x]:valueQuantity", "quantity")}
+            ]
+          }
+          """,
+          response(
+            """
+            { "linkId": "inferred", "item": [ { "linkId": "inferred-value", "answer": [ { "valueString": "high" } ] } ] },
+            {
+              "linkId": "explicit",
+              "item": [ { "linkId": "explicit-value", "answer": [ { "valueQuantity": { "value": 72, "unit": "kg" } } ] } ]
+            },
+            {
+              "linkId": "slice",
+              "item": [ { "linkId": "slice-value", "answer": [ { "valueQuantity": { "value": 180, "unit": "cm" } } ] } ]
+            }
+            """
+          ),
+        )
+        .map(::resourceOf)
+
+    assertEquals(3, observations.size)
+    assertEquals("high", observations[0].getValue("valueString").jsonPrimitive.content)
+    assertEquals(
+      listOf("72" to "kg", "180" to "cm"),
+      observations.drop(1).map {
+        val quantity = it.getValue("valueQuantity").jsonObject
+        quantity.getValue("value").jsonPrimitive.content to
+          quantity.getValue("unit").jsonPrimitive.content
+      },
+    )
+  }
+
+  @Test
+  fun convertsCodingToCodeAndStringToReference() = runTest {
+    val observation =
+      resourceOf(
+        extractEntries(
+            """
+            {
+              "resourceType": "Questionnaire",
+              "url": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "active",
+              "item": [
+                {
+                  "linkId": "observation",
+                  "type": "group",
+                  "extension": [
+                    ${definitionExtract("$CORE_STRUCTURE_DEFINITION/Observation")},
+                    ${definitionExtractValue("Observation#Observation.code.text", "'Status'")}
+                  ],
+                  "item": [
+                    { "linkId": "status", "type": "choice", "definition": "$CORE_STRUCTURE_DEFINITION/Observation#Observation.status" },
+                    { "linkId": "subject", "type": "string", "definition": "$CORE_STRUCTURE_DEFINITION/Observation#Observation.subject" }
+                  ]
+                }
+              ]
+            }
+            """,
+            response(
+              """
+              {
+                "linkId": "observation",
+                "item": [
+                  { "linkId": "status", "answer": [ { "valueCoding": { "system": "http://hl7.org/fhir/observation-status", "code": "final" } } ] },
+                  { "linkId": "subject", "answer": [ { "valueString": "Patient/p1" } ] }
+                ]
+              }
+              """
+            ),
+          )
+          .single()
+      )
+
+    assertEquals("final", observation.getValue("status").jsonPrimitive.content)
+    assertEquals(
+      "Patient/p1",
+      observation.getValue("subject").jsonObject.getValue("reference").jsonPrimitive.content,
+    )
+  }
+
+  @Test
+  fun writesSlicedElementToTheBaseElement() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              items =
+                """{ "linkId": "mrn", "type": "string", "definition": "$CORE_PATIENT#Patient.identifier:mrn.value" }"""
+            ),
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "mrn", "answer": [ { "valueString": "12345" } ] } ] }"""
+            ),
+          )
+          .single()
+      )
+
+    assertEquals(
+      "12345",
+      patient
+        .getValue("identifier")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("value")
+        .jsonPrimitive
+        .content,
+    )
+  }
+
+  @Test
+  fun skipsResourceWithExtensionSlice() = runTest {
+    // Unsupported: the extension url is defined by the profile's slice, which is not read, so the
+    // extension has no url and the resource is skipped.
+    val entries =
+      extractEntries(
+        patientQuestionnaire(
+          items =
+            """{ "linkId": "birth-place", "type": "string", "definition": "$CORE_PATIENT#Patient.extension:birthPlace.valueAddress.city" }"""
+        ),
+        response(
+          """{ "linkId": "patient", "item": [ { "linkId": "birth-place", "answer": [ { "valueString": "Nairobi" } ] } ] }"""
+        ),
+      )
+
+    assertTrue(entries.isEmpty())
+  }
+
+  @Test
+  fun evaluatesContextAndQuestionnaireVariables() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              extensions =
+                """
+                ${definitionExtractValue("Patient#Patient.name.given", "%context.item.where(linkId = 'family').answer.value.first() + '-given'")},
+                ${definitionExtractValue("Patient#Patient.identifier.system", "%questionnaire.url")}
+                """,
+              items = familyItem(),
+            ),
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ] }"""
+            ),
+          )
+          .single()
+      )
+
+    val name = patient.getValue("name").jsonArray.single().jsonObject
+    assertEquals("Doe", name.getValue("family").jsonPrimitive.content)
+    assertEquals(
+      listOf("Doe-given"),
+      name.getValue("given").jsonArray.map { it.jsonPrimitive.content },
+    )
+    assertEquals(
+      "https://ohs.dev/fhir/Questionnaire/q",
+      patient
+        .getValue("identifier")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("system")
+        .jsonPrimitive
+        .content,
+    )
+  }
+
+  @Test
+  fun writesBackboneGroupNestedInBackboneGroup() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              items =
+                """
+                {
+                  "linkId": "contact",
+                  "type": "group",
+                  "repeats": true,
+                  "definition": "$CORE_PATIENT#Patient.contact",
+                  "item": [
+                    {
+                      "linkId": "contact-name",
+                      "type": "group",
+                      "definition": "$CORE_PATIENT#Patient.contact.name",
+                      "item": [
+                        { "linkId": "contact-family", "type": "string", "definition": "$CORE_PATIENT#Patient.contact.name.family" },
+                        { "linkId": "contact-given", "type": "string", "definition": "$CORE_PATIENT#Patient.contact.name.given" }
+                      ]
+                    }
+                  ]
+                }
+                """
+            ),
+            response(
+              """
+              {
+                "linkId": "patient",
+                "item": [
+                  {
+                    "linkId": "contact",
+                    "item": [
+                      {
+                        "linkId": "contact-name",
+                        "item": [
+                          { "linkId": "contact-family", "answer": [ { "valueString": "Mother" } ] },
+                          { "linkId": "contact-given", "answer": [ { "valueString": "Mary" } ] }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "linkId": "contact",
+                    "item": [
+                      {
+                        "linkId": "contact-name",
+                        "item": [ { "linkId": "contact-family", "answer": [ { "valueString": "Father" } ] } ]
+                      }
+                    ]
+                  }
+                ]
+              }
+              """
+            ),
+          )
+          .single()
+      )
+
+    val contactNames =
+      patient.getValue("contact").jsonArray.map { it.jsonObject.getValue("name").jsonObject }
+    assertEquals(
+      listOf("Mother", "Father"),
+      contactNames.map { it.getValue("family").jsonPrimitive.content },
+    )
+    assertEquals(
+      listOf("Mary"),
+      contactNames.first().getValue("given").jsonArray.map { it.jsonPrimitive.content },
+    )
+    assertTrue("given" !in contactNames.last())
+  }
+
+  @Test
+  fun rejectsResponseForDifferentQuestionnaireUrl() = runTest {
+    assertFailsWith<IllegalArgumentException> {
+      DefinitionExtractionEngine.extractByDefinition(
+        questionnaire = familyNameQuestionnaire(version = null),
+        questionnaireResponse =
+          familyNameResponse(questionnaireCanonical = "https://ohs.dev/fhir/Questionnaire/other"),
+      )
+    }
+  }
+
+  /**
+   * A Questionnaire with one `patient` group that starts a `definitionExtract` for
+   * [definitionCanonical], with [extensions] added to the group and [items] as its children.
+   */
+  private fun patientQuestionnaire(
+    items: String = familyItem(),
+    definitionCanonical: String = CORE_PATIENT,
+    definitionExtractExtras: String = "",
+    extensions: String = "",
+  ): String =
+    """
+    {
+      "resourceType": "Questionnaire",
+      "url": "https://ohs.dev/fhir/Questionnaire/q",
+      "status": "active",
+      "item": [
+        {
+          "linkId": "patient",
+          "type": "group",
+          "extension": [
+            ${definitionExtract(definitionCanonical, definitionExtractExtras)}
+            ${if (extensions.isBlank()) "" else ", $extensions"}
+          ],
+          "item": [ $items ]
+        }
+      ]
+    }
+    """
+
+  private fun familyItem(): String =
+    """{ "linkId": "family", "type": "string", "definition": "$CORE_PATIENT#Patient.name.family" }"""
+
+  /** A Questionnaire item group extracting an Observation whose [path] is set from one answer. */
+  private fun observationGroup(linkId: String, path: String, type: String): String =
+    """
+    {
+      "linkId": "$linkId",
+      "type": "group",
+      "extension": [
+        ${definitionExtract("$CORE_STRUCTURE_DEFINITION/Observation")},
+        ${definitionExtractValue("Observation#Observation.status", "'final'")},
+        ${definitionExtractValue("Observation#Observation.code.text", "'$linkId'")}
+      ],
+      "item": [
+        {
+          "linkId": "$linkId-value",
+          "type": "$type",
+          "definition": "$CORE_STRUCTURE_DEFINITION/Observation#$path"
+        }
+      ]
+    }
+    """
+
+  private fun definitionExtract(canonical: String, extras: String = ""): String =
+    """
+    {
+      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+      "extension": [
+        { "url": "definition", "valueCanonical": "$canonical" }
+        ${if (extras.isBlank()) "" else ", $extras"}
+      ]
+    }
+    """
+
+  /** A QuestionnaireResponse for `https://ohs.dev/fhir/Questionnaire/q` with top-level [items]. */
+  private fun response(items: String): String =
+    """
+    {
+      "resourceType": "QuestionnaireResponse",
+      "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+      "status": "completed",
+      "item": [ $items ]
+    }
+    """
+
+  private fun familyOf(resource: JsonObject): String =
+    resource.getValue("name").jsonArray.single().jsonObject.getValue("family").jsonPrimitive.content
+
+  private fun profilesOf(resource: JsonObject): List<String> =
+    resource.getValue("meta").jsonObject.getValue("profile").jsonArray.map {
+      it.jsonPrimitive.content
+    }
+
   private suspend fun extractEntries(
     questionnaireJson: String,
     responseJson: String,
@@ -1898,9 +2499,9 @@ class DefinitionExtractionEngineTest {
   private fun bundleEntryObjects(result: Bundle): List<JsonObject> =
     json
       .parseToJsonElement(json.encodeToString(result))
-      .jsonObject
-      .getValue("entry")
-      .jsonArray
+      .jsonObject["entry"]
+      ?.jsonArray
+      .orEmpty()
       .map { entry -> entry.jsonObject }
 
   private fun resourceType(entry: JsonObject): String =
@@ -1909,6 +2510,8 @@ class DefinitionExtractionEngineTest {
   private fun resourceOf(entry: JsonObject): JsonObject = entry.getValue("resource").jsonObject
 
   private companion object {
+    const val CORE_STRUCTURE_DEFINITION = "http://hl7.org/fhir/StructureDefinition"
+    const val CORE_PATIENT = "$CORE_STRUCTURE_DEFINITION/Patient"
     const val MY_PATIENT_PROFILE = "https://ohs.dev/fhir/StructureDefinition/MyPatient"
 
     const val PATIENT_DEFINITION_EXTRACT =
