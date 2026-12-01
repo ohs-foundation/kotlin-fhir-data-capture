@@ -46,10 +46,8 @@ internal fun applyDefinitionExtractValueDirectives(
   parentAnchor: AnchorContext,
   directAnchor: AnchorContext?,
 ) {
-  sourceExtensions
+  sourceExtensions.definitionExtractValueDefinitions
     .asSequence()
-    .filter { it.url == EXTENSION_DEFINITION_EXTRACT_VALUE_URL }
-    .map(::parseDefinitionExtractValue)
     .filter { config ->
       canonicalMatches(left = config.definition.canonical, right = scopeCanonical)
     }

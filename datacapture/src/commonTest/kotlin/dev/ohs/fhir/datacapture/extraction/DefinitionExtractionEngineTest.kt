@@ -1680,6 +1680,95 @@ class DefinitionExtractionEngineTest {
     assertEquals("1980-01-02", patient.getValue("birthDate").jsonPrimitive.content)
   }
 
+  @Test
+  fun skipsMalformedDefinitionExtractAndDefinitionExtractValue() = runTest {
+    val entries =
+      extractEntries(
+        questionnaireJson =
+          """
+        {
+          "resourceType": "Questionnaire",
+          "url": "https://ohs.dev/fhir/Questionnaire/q",
+          "status": "active",
+          "item": [
+            {
+              "linkId": "broken",
+              "type": "group",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+                  "extension": [
+                    { "url": "definition", "valueUri": "http://hl7.org/fhir/StructureDefinition/Patient" }
+                  ]
+                }
+              ],
+              "item": [
+                {
+                  "linkId": "broken-family",
+                  "type": "string",
+                  "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+                }
+              ]
+            },
+            {
+              "linkId": "patient",
+              "type": "group",
+              "extension": [
+                $PATIENT_DEFINITION_EXTRACT,
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+                  "extension": [ { "url": "fixed-value", "valueCode": "female" } ]
+                },
+                ${fixedDefinitionExtractValue("Patient#Patient.active", """"valueBoolean": true""")}
+              ],
+              "item": [
+                {
+                  "linkId": "family",
+                  "type": "string",
+                  "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+                }
+              ]
+            }
+          ]
+        }
+        """,
+        responseJson =
+          """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "broken",
+              "item": [ { "linkId": "broken-family", "answer": [ { "valueString": "Broken" } ] } ]
+            },
+            {
+              "linkId": "patient",
+              "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ]
+            }
+          ]
+        }
+        """,
+      )
+
+    // The malformed scope is skipped; the valid one is extracted without the malformed directive.
+    val patient = resourceOf(entries.single())
+    assertEquals(
+      "Doe",
+      patient
+        .getValue("name")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("family")
+        .jsonPrimitive
+        .content,
+    )
+    assertEquals("true", patient.getValue("active").jsonPrimitive.content)
+    assertTrue("gender" !in patient)
+  }
+
   private suspend fun extractEntries(
     questionnaireJson: String,
     responseJson: String,

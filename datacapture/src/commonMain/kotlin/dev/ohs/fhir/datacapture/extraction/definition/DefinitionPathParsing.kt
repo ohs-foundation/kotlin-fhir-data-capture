@@ -15,20 +15,34 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import co.touchlab.kermit.Logger
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 
 internal val Questionnaire.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() =
-    extension.filter { it.url == EXTENSION_DEFINITION_EXTRACT_URL }.map(::parseDefinitionExtract)
+  get() = extension.parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
 
 internal val Questionnaire.Item.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() =
-    extension.filter { it.url == EXTENSION_DEFINITION_EXTRACT_URL }.map(::parseDefinitionExtract)
+  get() = extension.parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
 
 internal val List<Extension>.definitionExtractValueDefinitions: List<DefinitionExtractValueConfig>
-  get() =
-    filter { it.url == EXTENSION_DEFINITION_EXTRACT_VALUE_URL }.map(::parseDefinitionExtractValue)
+  get() = parseDirectives(EXTENSION_DEFINITION_EXTRACT_VALUE_URL, ::parseDefinitionExtractValue)
+
+/**
+ * Parses the extensions with [url] using [parse]. A malformed directive is logged and skipped, so a
+ * malformed `definitionExtract` skips only its scope and a malformed `definitionExtractValue` only
+ * that value. SDC asks extraction errors to be logged and processing to continue.
+ */
+private fun <T> List<Extension>.parseDirectives(url: String, parse: (Extension) -> T): List<T> =
+  filter { it.url == url }
+    .mapNotNull { extension ->
+      try {
+        parse(extension)
+      } catch (exception: IllegalStateException) {
+        Logger.w("Skipping malformed $url extension: ${exception.message}", exception)
+        null
+      }
+    }
 
 private fun parseDefinitionExtract(extension: Extension): DefinitionExtractConfig {
   val definition =
@@ -44,7 +58,7 @@ private fun parseDefinitionExtract(extension: Extension): DefinitionExtractConfi
   )
 }
 
-internal fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValueConfig {
+private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValueConfig {
   val definition =
     extension.extension
       .firstOrNull { it.url == "definition" }
