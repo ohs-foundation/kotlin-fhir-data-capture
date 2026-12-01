@@ -16,6 +16,7 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
+import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -69,10 +70,15 @@ private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtract
       ?.value
       ?.let(::parseDefinitionPath)
       ?: error("definitionExtractValue extension is missing its definition uri")
+  val expression =
+    extension.extension.firstOrNull { it.url == "expression" }?.value?.asExpression()?.value
+  check(expression == null || expression.isFhirPath) {
+    "definitionExtractValue expression language '${expression?.language?.code}' is not supported; " +
+      "only FHIRPath is"
+  }
   return DefinitionExtractValueConfig(
     definition = definition,
-    expression =
-      extension.extension.firstOrNull { it.url == "expression" }?.value?.asExpression()?.value,
+    expression = expression,
     fixedValue = extension.extension.firstOrNull { it.url == "fixed-value" }?.value,
   )
 }

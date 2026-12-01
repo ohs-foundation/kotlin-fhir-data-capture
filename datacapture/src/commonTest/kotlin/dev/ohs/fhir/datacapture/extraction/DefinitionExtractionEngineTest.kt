@@ -2051,6 +2051,38 @@ class DefinitionExtractionEngineTest {
   }
 
   @Test
+  fun skipsDefinitionExtractValueWithNonFhirPathExpression() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            patientQuestionnaire(
+              extensions =
+                """
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+                  "extension": [
+                    { "url": "definition", "valueUri": "$CORE_PATIENT#Patient.gender" },
+                    {
+                      "url": "expression",
+                      "valueExpression": { "language": "text/cql", "expression": "'female'" }
+                    }
+                  ]
+                }
+                """,
+              items = familyItem(),
+            ),
+            response(
+              """{ "linkId": "patient", "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ] }"""
+            ),
+          )
+          .single()
+      )
+
+    assertEquals("Doe", familyOf(patient))
+    assertTrue("gender" !in patient)
+  }
+
+  @Test
   fun resolvesChoiceTypesFromAnswerExplicitPathAndTypeSlice() = runTest {
     val observations =
       extractEntries(
