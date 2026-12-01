@@ -15,10 +15,10 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.datacapture.extensions.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.extensions.elementValue
-import dev.ohs.fhir.datacapture.extensions.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
+import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.ExtensibleEnumeration
 import dev.ohs.fhir.model.r4.Extension

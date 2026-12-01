@@ -13,12 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package dev.ohs.fhir.datacapture.extensions
+package dev.ohs.fhir.datacapture.fhirpath
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class MoreStringsTest {
+class ResourceEnvironmentVariableTest {
   @Test
   fun replaceResourceEnvironmentVariableShouldReplaceResourceVariable() {
     assertEquals("%qr", "%resource".replaceResourceEnvironmentVariable("qr"))
