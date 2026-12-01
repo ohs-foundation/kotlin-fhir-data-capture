@@ -49,27 +49,17 @@ import kotlinx.serialization.json.buildJsonObject
  * only enforces cardinality when the target leaf is singular.
  */
 internal fun writeValuesToDefinitionPath(
-  rootAnchor: AnchorContext,
   anchor: AnchorContext,
   fullPath: List<String>,
   rawValues: List<Any>,
   failOnMultipleValuesForSingularElement: Boolean = false,
 ) {
-  val relativePath = fullPath.drop(anchor.path.size)
-  if (relativePath.isEmpty()) {
+  if (fullPath.size <= anchor.path.size) {
     return
   }
-
-  var currentNode = anchor.node
-  var currentDescriptor = anchor.descriptor
-
-  relativePath.dropLast(1).forEach { segment ->
-    val fieldInfo = findFieldInfo(currentDescriptor, segment)
-    currentNode = ensureObjectChild(currentNode, fieldInfo)
-    currentDescriptor = currentNode.descriptor
-  }
-
-  val leafFieldInfo = findFieldInfo(currentDescriptor, relativePath.last(), rawValues)
+  val parent = ensureDefinitionPathAnchor(anchor, fullPath.dropLast(1))
+  val currentNode = parent.node
+  val leafFieldInfo = findFieldInfo(parent.descriptor, fullPath.last(), rawValues)
   val leafName = leafFieldInfo.jsonName
 
   if (leafFieldInfo.isList) {

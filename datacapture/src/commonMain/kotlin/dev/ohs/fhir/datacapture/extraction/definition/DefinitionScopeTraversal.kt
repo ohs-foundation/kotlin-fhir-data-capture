@@ -167,7 +167,6 @@ internal fun applyQuestionnairePairToDefinitionScope(
     val answerValues = pair.responseItem.answer.mapNotNull { it.elementValue }
     if (answerValues.isNotEmpty()) {
       writeValuesToDefinitionPath(
-        rootAnchor = rootAnchor,
         anchor = directAnchor ?: rootAnchor,
         fullPath = definitionPath.pathSegments,
         rawValues = answerValues,

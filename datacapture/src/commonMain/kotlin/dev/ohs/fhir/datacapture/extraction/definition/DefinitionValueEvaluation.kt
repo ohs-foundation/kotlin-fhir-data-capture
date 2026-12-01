@@ -90,7 +90,6 @@ internal fun applyDefinitionExtractValueDirectives(
         }
 
       writeValuesToDefinitionPath(
-        rootAnchor = rootAnchor,
         anchor = targetAnchor,
         fullPath = definitionPath,
         rawValues = rawValues,
