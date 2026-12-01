@@ -1,0 +1,110 @@
+/*
+ * Copyright 2026 Open Health Stack Foundation
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package dev.ohs.fhir.datacapture.extraction
+
+import dev.ohs.fhir.model.r4.Patient
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/** Invalid Questionnaires and QuestionnaireResponses, which fail the whole extraction. */
+class DefinitionExtractionInputValidationTest {
+  @Test
+  fun failsWhenSingularElementReceivesMultipleAnswers() {
+    // SDC: multiple answers mapped into a single-value element are an error.
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                """
+                ${familyQuestion()},
+                ${question("gender", "choice", core("Patient.gender"))},
+                ${question("birthDate", "date", core("Patient.birthDate"))}
+                """
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answered("family", string("Doe")),
+              answered(
+                "gender",
+                "\"valueCoding\": { \"system\": \"http://hl7.org/fhir/administrative-gender\", \"code\": \"female\" }",
+              ),
+              answered(
+                "birthDate",
+                "\"valueDate\": \"1980-01-02\"",
+                "\"valueDate\": \"1990-05-05\"",
+              ),
+            )
+          ),
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("birthDate"), exception.message)
+  }
+
+  @Test
+  fun failsWhenItemDefinitionHasNoElementPath() {
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        extract(
+          questionnaireJson(patientGroup(items = question("family", definition = CORE_PATIENT))),
+          responseJson(responseGroup("patient", answered("family", string("Doe")))),
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("'#'"), exception.message)
+  }
+
+  @Test
+  fun acceptsVersionedResponseCanonicalForQuestionnaireOfThatVersion() {
+    assertEquals(1, extractFamilyName(questionnaireVersion = "1.0", "$QUESTIONNAIRE_URL|1.0").size)
+  }
+
+  @Test
+  fun acceptsVersionedResponseCanonicalWhenQuestionnaireHasNoVersion() {
+    assertEquals(1, extractFamilyName(questionnaireVersion = null, "$QUESTIONNAIRE_URL|1.0").size)
+  }
+
+  @Test
+  fun failsForResponseToDifferentQuestionnaireVersion() {
+    assertFailsWith<DataExtractionException> {
+      extractFamilyName(questionnaireVersion = "2.0", "$QUESTIONNAIRE_URL|1.0")
+    }
+  }
+
+  @Test
+  fun failsForResponseToDifferentQuestionnaireUrl() {
+    assertFailsWith<DataExtractionException> {
+      extractFamilyName(questionnaireVersion = null, "https://ohs.dev/fhir/Questionnaire/other")
+    }
+  }
+
+  private fun extractFamilyName(
+    questionnaireVersion: String?,
+    responseQuestionnaire: String,
+  ): List<Patient> =
+    extract(
+        questionnaireJson(patientGroup(), version = questionnaireVersion),
+        responseJson(
+          responseGroup("patient", answered("family", string("Doe"))),
+          questionnaire = responseQuestionnaire,
+        ),
+      )
+      .resources()
+}
