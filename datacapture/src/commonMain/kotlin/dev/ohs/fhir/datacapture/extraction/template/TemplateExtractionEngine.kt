@@ -360,11 +360,7 @@ object TemplateExtractionEngine {
   }
 
   private fun evaluateExpression(expression: String, scope: TemplateEvaluationScope): List<Any> =
-    FhirPathService.evaluate(
-      expression = expression,
-      resource = scope.fhirPathEvaluationContext(),
-      variables = scope.fhirPathVariables(),
-    )
+    scope.evaluateFhirPath(expression)
 
   @OptIn(ExperimentalUuidApi::class)
   private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =

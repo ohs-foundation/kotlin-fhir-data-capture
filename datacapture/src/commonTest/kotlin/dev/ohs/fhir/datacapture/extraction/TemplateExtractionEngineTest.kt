@@ -392,6 +392,81 @@ class TemplateExtractionEngineTest {
   }
 
   @Test
+  fun evaluatesItemExpressionsAgainstItemWithResourceBoundToResponse() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/resource-variable",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "phone-template",
+              "status": "final",
+              "code": {
+                "text": "phone"
+              },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%resource.id + '/' + answer.value.where(%resource.status = 'completed').first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "phone",
+              "type": "string",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                  "extension": [
+                    {
+                      "url": "template",
+                      "valueReference": {
+                        "reference": "#phone-template"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "id": "qr-1",
+          "questionnaire": "http://example.org/Questionnaire/resource-variable",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "phone",
+              "answer": [ { "valueString": "phone-1" } ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    // Relative paths resolve against the item, while `%resource` is the QuestionnaireResponse.
+    val observation = bundleEntryObjects(result).single().getValue("resource").jsonObject
+    assertEquals("qr-1/phone-1", observation.getValue("valueString").jsonPrimitive.content)
+  }
+
+  @Test
   fun processResource_allowsTemplateIdToBeOverriddenDuringJsonProcessing() {
     val template =
       json

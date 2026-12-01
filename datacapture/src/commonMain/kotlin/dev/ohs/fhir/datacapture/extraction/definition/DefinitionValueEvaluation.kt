@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extensions.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.extensions.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Expression
@@ -122,22 +123,17 @@ internal fun evaluateDefinitionExtractExpression(
   val expressionString = expression.expression?.value ?: return emptyList()
   val variables = buildMap {
     put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
-    put("context", responseItem ?: base)
     put("questionnaire", questionnaire)
     questionnaireItem?.let { put("qItem", it) }
     putAll(allocateIds)
   }
 
   return FhirPathService.evaluate(
-    expression =
-      expressionString.replaceResourceEnvironmentVariable(QUESTIONNAIRE_RESPONSE_VARIABLE),
+    expression = expressionString.replaceResourceEnvironmentVariable(),
     resource = base,
     variables = variables,
   )
 }
-
-/** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
-private const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"
 
 /**
  * Resolves a definition-extraction FHIRPath expression to the singular string form required by

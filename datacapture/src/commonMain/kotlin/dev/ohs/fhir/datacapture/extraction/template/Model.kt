@@ -15,8 +15,11 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
+import dev.ohs.fhir.datacapture.extensions.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
+import dev.ohs.fhir.datacapture.extensions.replaceResourceEnvironmentVariable
+import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlinx.serialization.json.JsonArray
@@ -101,13 +104,25 @@ internal fun TemplateEvaluationScope.fhirPathEvaluationContext(): Any =
 
 /** Builds the FHIRPath variable map exposed to template extraction expressions. */
 internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = buildMap {
-  val baseContext = fhirPathEvaluationContext()
   putAll(variables)
-  put("resource", questionnaireResponse)
-  put("context", baseContext)
+  put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
   put("questionnaire", questionnaire)
   questionnaireItem?.let { put("qItem", it) }
 }
+
+/**
+ * Evaluates a template FHIRPath [expression] in this scope.
+ *
+ * The expression is evaluated against [fhirPathEvaluationContext], which is also what `%context`
+ * resolves to. The FHIRPath engine binds `%resource` to the evaluation root, so it is rewritten to
+ * a variable holding the QuestionnaireResponse.
+ */
+internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<Any> =
+  FhirPathService.evaluate(
+    expression = expression.replaceResourceEnvironmentVariable(),
+    resource = fhirPathEvaluationContext(),
+    variables = fhirPathVariables(),
+  )
 
 /** A single logical occurrence of a questionnaire item for extraction purposes. */
 internal data class ItemExtractionContext(

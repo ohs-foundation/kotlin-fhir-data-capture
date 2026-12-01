@@ -44,6 +44,9 @@ internal fun String.normalizedVariableName(): String = removePrefix("%")
 private val resourceEnvironmentVariableRegex =
   Regex("""'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|%(?:resource|`resource`)(?![A-Za-z0-9_])""")
 
+/** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
+internal const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"
+
 /**
  * Replaces every `%resource` reference in this FHIRPath expression with `%[variableName]`.
  *
@@ -52,7 +55,9 @@ private val resourceEnvironmentVariableRegex =
  * `QuestionnaireResponse.Item` while `%resource` still resolves to the whole QuestionnaireResponse,
  * passed as [variableName].
  */
-internal fun String.replaceResourceEnvironmentVariable(variableName: String): String =
+internal fun String.replaceResourceEnvironmentVariable(
+  variableName: String = QUESTIONNAIRE_RESPONSE_VARIABLE
+): String =
   resourceEnvironmentVariableRegex.replace(this) { match ->
     if (match.value.startsWith('%')) "%$variableName" else match.value
   }
