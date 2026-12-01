@@ -1749,6 +1749,52 @@ class DefinitionExtractionEngineTest {
     assertTrue("gender" !in patient)
   }
 
+  @Test
+  fun failsWhenItemDefinitionHasNoElementPath() = runTest {
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        extractEntries(
+          questionnaireJson =
+            """
+          {
+            "resourceType": "Questionnaire",
+            "url": "https://ohs.dev/fhir/Questionnaire/q",
+            "status": "active",
+            "item": [
+              {
+                "linkId": "patient",
+                "type": "group",
+                "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+                "item": [
+                  {
+                    "linkId": "family",
+                    "type": "string",
+                    "definition": "http://hl7.org/fhir/StructureDefinition/Patient"
+                  }
+                ]
+              }
+            ]
+          }
+          """,
+          responseJson =
+            """
+          {
+            "resourceType": "QuestionnaireResponse",
+            "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+            "status": "completed",
+            "item": [
+              {
+                "linkId": "patient",
+                "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ]
+              }
+            ]
+          }
+          """,
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("'#'"), exception.message)
+  }
+
   private suspend fun extractEntries(
     questionnaireJson: String,
     responseJson: String,

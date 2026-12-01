@@ -16,6 +16,7 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 
@@ -84,10 +85,18 @@ private fun List<Extension>.findStringValue(url: String): String? =
  *
  * The part before `#` is the scoped StructureDefinition/profile canonical and the part after `#` is
  * the element id/path that should be populated in the extracted resource.
+ *
+ * @throws InvalidExtractionInputException if there is no `#` or no element id after it. SDC
+ *   requires `canonical#elementId`, so the Questionnaire is invalid and the whole extraction fails.
  */
 internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
   val canonical = rawDefinition.substringBefore("#")
-  val elementId = rawDefinition.substringAfter("#")
+  val elementId = rawDefinition.substringAfter("#", missingDelimiterValue = "")
+  if (elementId.isBlank()) {
+    throw InvalidExtractionInputException(
+      "Definition '$rawDefinition' must be '<canonical>#<element id>', but has no element id after '#'."
+    )
+  }
   val resourceType = elementId.substringBefore(".")
   val pathSegments =
     elementId
