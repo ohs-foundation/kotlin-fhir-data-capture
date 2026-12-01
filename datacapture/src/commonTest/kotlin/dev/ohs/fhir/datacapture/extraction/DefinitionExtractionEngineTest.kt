@@ -1293,6 +1293,87 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun evaluatesItemExpressionsAgainstItemWithResourceBoundToResponse() = runTest {
+    val questionnaire =
+      questionnaire(
+        """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/resource-variable",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "patient",
+            "type": "group",
+            "extension": [
+              $PATIENT_DEFINITION_EXTRACT,
+              ${definitionExtractValue(
+          "Patient#Patient.name.family",
+          "item.where(linkId = 'family').answer.value.where(%resource.status = 'completed')",
+        )},
+              ${definitionExtractValue("Patient#Patient.identifier.value", "%resource.id")}
+            ],
+            "item": [ { "linkId": "family", "type": "string" } ]
+          }
+        ]
+      }
+      """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "id": "qr-1",
+        "questionnaire": "https://ohs.dev/fhir/Questionnaire/resource-variable",
+        "status": "completed",
+        "item": [
+          {
+            "linkId": "patient",
+            "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ]
+          }
+        ]
+      }
+      """
+      )
+
+    val patient =
+      resourceOf(
+        bundleEntryObjects(
+            DefinitionExtractionEngine.extractByDefinition(
+              questionnaire = questionnaire,
+              questionnaireResponse = questionnaireResponse,
+            )
+          )
+          .single()
+      )
+
+    // Relative paths resolve against the item, while `%resource` is the QuestionnaireResponse.
+    assertEquals(
+      "Doe",
+      patient
+        .getValue("name")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("family")
+        .jsonPrimitive
+        .content,
+    )
+    assertEquals(
+      "qr-1",
+      patient
+        .getValue("identifier")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("value")
+        .jsonPrimitive
+        .content,
+    )
+  }
+
   private fun familyNameQuestionnaire(version: String?): Questionnaire =
     questionnaire(
       """

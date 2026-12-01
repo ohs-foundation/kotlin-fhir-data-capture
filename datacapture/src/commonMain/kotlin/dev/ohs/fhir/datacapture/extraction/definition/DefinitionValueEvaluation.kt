@@ -15,7 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.datacapture.extensions.referencesQuestionnaireResponseResource
+import dev.ohs.fhir.datacapture.extensions.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.ExtensibleEnumeration
@@ -105,10 +105,10 @@ internal fun applyDefinitionExtractValueDirectives(
  * Questionnaire data, and `extractAllocateId` variables. This wrapper builds that scoped variable
  * map and delegates raw FHIRPath execution to the shared [FhirPathService].
  *
- * Item-scoped directives still need `%resource` to resolve against the whole QuestionnaireResponse
- * even though relative paths such as `item.where(...)` should evaluate against the current
- * `QuestionnaireResponse.Item`. Choose the evaluation root up front based on whether the expression
- * references `%resource` instead of maintaining a brittle expression-by-expression fallback table.
+ * Expressions evaluate against [base], so relative paths such as `item.where(...)` resolve against
+ * the current `QuestionnaireResponse.Item`. `%resource` must still be the whole
+ * QuestionnaireResponse, but the FHIRPath engine binds it to the evaluation root, so it is
+ * rewritten to a variable that holds the QuestionnaireResponse.
  */
 internal fun evaluateDefinitionExtractExpression(
   expression: Expression,
@@ -121,26 +121,23 @@ internal fun evaluateDefinitionExtractExpression(
 ): List<Any> {
   val expressionString = expression.expression?.value ?: return emptyList()
   val variables = buildMap {
-    put("resource", questionnaireResponse)
+    put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
     put("context", responseItem ?: base)
     put("questionnaire", questionnaire)
     questionnaireItem?.let { put("qItem", it) }
     putAll(allocateIds)
   }
 
-  val evaluationRoot =
-    if (expressionString.referencesQuestionnaireResponseResource()) {
-      questionnaireResponse
-    } else {
-      base
-    }
-
   return FhirPathService.evaluate(
-    expression = expressionString,
-    resource = evaluationRoot,
+    expression =
+      expressionString.replaceResourceEnvironmentVariable(QUESTIONNAIRE_RESPONSE_VARIABLE),
+    resource = base,
     variables = variables,
   )
 }
+
+/** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
+private const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"
 
 /**
  * Resolves a definition-extraction FHIRPath expression to the singular string form required by

@@ -16,28 +16,34 @@
 package dev.ohs.fhir.datacapture.extensions
 
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 class MoreStringsTest {
-
   @Test
-  fun referencesQuestionnaireResponseResourceShouldMatchResourceVariable() {
-    assertTrue("%resource".referencesQuestionnaireResponseResource())
-    assertTrue("%resource.id".referencesQuestionnaireResponseResource())
-    assertTrue("(%resource.author | now()).first()".referencesQuestionnaireResponseResource())
+  fun replaceResourceEnvironmentVariableShouldReplaceResourceVariable() {
+    assertEquals("%qr", "%resource".replaceResourceEnvironmentVariable("qr"))
+    assertEquals("%qr.id", "%resource.id".replaceResourceEnvironmentVariable("qr"))
+    assertEquals("%qr.id", "%`resource`.id".replaceResourceEnvironmentVariable("qr"))
+    assertEquals(
+      "(%qr.author | %qr.source).first()",
+      "(%resource.author | %resource.source).first()".replaceResourceEnvironmentVariable("qr"),
+    )
   }
 
   @Test
-  fun referencesQuestionnaireResponseResourceShouldNotMatchLongerVariableNames() {
-    assertFalse("%resourceType".referencesQuestionnaireResponseResource())
-    assertFalse("%resourceTest".referencesQuestionnaireResponseResource())
-    assertFalse("%resource_name".referencesQuestionnaireResponseResource())
+  fun replaceResourceEnvironmentVariableShouldNotReplaceLongerVariableNames() {
+    listOf("%resourceType", "%resourceTest", "%resource_name").forEach {
+      assertEquals(it, it.replaceResourceEnvironmentVariable("qr"))
+    }
   }
 
   @Test
-  fun referencesQuestionnaireResponseResourceShouldNotMatchQuotedLiteral() {
-    assertFalse("'%resource'".referencesQuestionnaireResponseResource())
-    assertFalse("'QuestionnaireResponse/%resource'".referencesQuestionnaireResponseResource())
+  fun replaceResourceEnvironmentVariableShouldNotReplaceInsideStringLiterals() {
+    listOf("'%resource'", "'QuestionnaireResponse/%resource'", "'it\\'s %resource'", "`%resource`")
+      .forEach { assertEquals(it, it.replaceResourceEnvironmentVariable("qr")) }
+    assertEquals(
+      "'QuestionnaireResponse/' + %qr.id",
+      "'QuestionnaireResponse/' + %resource.id".replaceResourceEnvironmentVariable("qr"),
+    )
   }
 }
