@@ -36,91 +36,82 @@ internal fun extractNestedDefinitionScopeEntries(
   resolveProfileResourceType: ((String) -> String?)?,
 ): List<JsonObject> =
   pairs.flatMap { pair ->
-    val pairAllocateIds = inheritedAllocateIds + pair.allocatedIds
+    pair.scopeInstances().flatMap { instance ->
+      val instanceAllocateIds = inheritedAllocateIds + instance.allocatedIds
 
-    extractEntriesForDefinitionScopePair(
-      pair = pair,
-      questionnaire = questionnaire,
-      questionnaireResponse = questionnaireResponse,
-      inheritedAllocateIds = pairAllocateIds,
-      resolveProfileResourceType = resolveProfileResourceType,
-    ) +
-      extractNestedDefinitionScopeEntries(
-        pairs = pair.children,
+      extractEntriesForDefinitionScopeInstance(
+        instance = instance,
         questionnaire = questionnaire,
         questionnaireResponse = questionnaireResponse,
-        inheritedAllocateIds = pairAllocateIds,
+        inheritedAllocateIds = instanceAllocateIds,
         resolveProfileResourceType = resolveProfileResourceType,
-      )
+      ) +
+        extractNestedDefinitionScopeEntries(
+          pairs = instance.children,
+          questionnaire = questionnaire,
+          questionnaireResponse = questionnaireResponse,
+          inheritedAllocateIds = instanceAllocateIds,
+          resolveProfileResourceType = resolveProfileResourceType,
+        )
+    }
   }
 
-private fun extractEntriesForDefinitionScopePair(
-  pair: QuestionnaireItemResponsePair,
+/**
+ * Splits a repeating non-group item into one pair per answer, each with its own `extractAllocateId`
+ * values and the child items nested under that answer. Per SDC, an id allocated on a repeating item
+ * is new for each iteration, and both the item's own `definitionExtract` and the scopes nested
+ * under the same answer must see it. Any other pair is a single instance.
+ *
+ * Repeating groups are already split per repetition by [alignQuestionnaireItemsWithResponseItems].
+ */
+private fun QuestionnaireItemResponsePair.scopeInstances(): List<QuestionnaireItemResponsePair> {
+  if (questionnaireItem.repeats?.value != true || questionnaireItem.isGroup()) {
+    return listOf(this)
+  }
+  return responseItem.answer.map { answer ->
+    QuestionnaireItemResponsePair(
+      questionnaireItem = questionnaireItem,
+      responseItem =
+        responseItem
+          .toBuilder()
+          .apply {
+            this.answer = mutableListOf(answer.toBuilder())
+            this.item = mutableListOf()
+          }
+          .build(),
+      children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, answer.item),
+    )
+  }
+}
+
+private fun extractEntriesForDefinitionScopeInstance(
+  instance: QuestionnaireItemResponsePair,
   questionnaire: Questionnaire,
   questionnaireResponse: QuestionnaireResponse,
   inheritedAllocateIds: Map<String, String>,
   resolveProfileResourceType: ((String) -> String?)?,
-): List<JsonObject> =
-  pair.questionnaireItem.definitionExtractExtensions.flatMap { definitionExtract ->
-    val scopeDescription =
-      "item '${pair.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'"
-
-    when {
-      pair.questionnaireItem.repeats?.value == true && !pair.questionnaireItem.isGroup() ->
-        pair.responseItem.answer
-          .map { answer ->
-            val syntheticResponseItem =
-              pair.responseItem
-                .toBuilder()
-                .apply {
-                  this.answer = mutableListOf(answer.toBuilder())
-                  this.item = mutableListOf()
-                }
-                .build()
-            val syntheticPair =
-              QuestionnaireItemResponsePair(
-                questionnaireItem = pair.questionnaireItem,
-                responseItem = syntheticResponseItem,
-                children =
-                  alignQuestionnaireItemsWithResponseItems(pair.questionnaireItem.item, answer.item),
-              )
-            syntheticResponseItem to syntheticPair
-          }
-          .filter { (syntheticResponseItem, _) -> hasResponseContent(syntheticResponseItem) }
-          .mapNotNull { (syntheticResponseItem, syntheticPair) ->
-            materializeValidEntryOrNull(scopeDescription = scopeDescription) {
-              extractBundleEntryForDefinitionScope(
-                definitionExtract = definitionExtract,
-                questionnaire = questionnaire,
-                questionnaireResponse = questionnaireResponse,
-                scopeBase = syntheticResponseItem,
-                scopeQuestionnaireItem = pair.questionnaireItem,
-                scopePairs = listOf(syntheticPair),
-                inheritedAllocateIds = inheritedAllocateIds + syntheticPair.allocatedIds,
-                resolveProfileResourceType = resolveProfileResourceType,
-              )
-            }
-          }
-
-      hasResponseContent(pair.responseItem) ->
-        listOfNotNull(
-          materializeValidEntryOrNull(scopeDescription = scopeDescription) {
-            extractBundleEntryForDefinitionScope(
-              definitionExtract = definitionExtract,
-              questionnaire = questionnaire,
-              questionnaireResponse = questionnaireResponse,
-              scopeBase = pair.responseItem,
-              scopeQuestionnaireItem = pair.questionnaireItem,
-              scopePairs = listOf(pair),
-              inheritedAllocateIds = inheritedAllocateIds,
-              resolveProfileResourceType = resolveProfileResourceType,
-            )
-          }
-        )
-
-      else -> emptyList()
+): List<JsonObject> {
+  if (!hasResponseContent(instance.responseItem)) {
+    return emptyList()
+  }
+  return instance.questionnaireItem.definitionExtractExtensions.mapNotNull { definitionExtract ->
+    materializeValidEntryOrNull(
+      scopeDescription =
+        "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'"
+    ) {
+      extractBundleEntryForDefinitionScope(
+        definitionExtract = definitionExtract,
+        questionnaire = questionnaire,
+        questionnaireResponse = questionnaireResponse,
+        scopeBase = instance.responseItem,
+        scopeQuestionnaireItem = instance.questionnaireItem,
+        scopePairs = listOf(instance),
+        inheritedAllocateIds = inheritedAllocateIds,
+        resolveProfileResourceType = resolveProfileResourceType,
+      )
     }
   }
+}
 
 /**
  * Applies one aligned Questionnaire/QuestionnaireResponse item pair to the current resource scope.

@@ -1154,6 +1154,145 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun sharesPerAnswerAllocatedIdWithScopesNestedUnderRepeatingQuestion() = runTest {
+    val questionnaire =
+      questionnaire(
+        """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/repeating-question-ids",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "condition",
+            "type": "string",
+            "repeats": true,
+            "definition": "http://hl7.org/fhir/StructureDefinition/Condition#Condition.code.text",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-extractAllocateId",
+                "valueString": "cId"
+              },
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+                "extension": [
+                  {
+                    "url": "definition",
+                    "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Condition"
+                  },
+                  { "url": "fullUrl", "valueString": "%cId" }
+                ]
+              },
+              ${definitionExtractValue("Condition#Condition.subject.reference", "'Patient/p1'")}
+            ],
+            "item": [
+              {
+                "linkId": "severity-observation",
+                "type": "group",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+                    "extension": [
+                      {
+                        "url": "definition",
+                        "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Observation"
+                      }
+                    ]
+                  },
+                  ${definitionExtractValue("Observation#Observation.status", "'final'")},
+                  ${definitionExtractValue("Observation#Observation.code.text", "'Severity'")},
+                  ${definitionExtractValue("Observation#Observation.focus.reference", "%cId")}
+                ],
+                "item": [
+                  {
+                    "linkId": "severity",
+                    "type": "string",
+                    "definition": "http://hl7.org/fhir/StructureDefinition/Observation#Observation.valueString"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "questionnaire": "https://ohs.dev/fhir/Questionnaire/repeating-question-ids",
+        "status": "completed",
+        "item": [
+          {
+            "linkId": "condition",
+            "answer": [
+              {
+                "valueString": "Asthma",
+                "item": [
+                  {
+                    "linkId": "severity-observation",
+                    "item": [ { "linkId": "severity", "answer": [ { "valueString": "mild" } ] } ]
+                  }
+                ]
+              },
+              {
+                "valueString": "Diabetes",
+                "item": [
+                  {
+                    "linkId": "severity-observation",
+                    "item": [ { "linkId": "severity", "answer": [ { "valueString": "severe" } ] } ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+
+    val entries =
+      bundleEntryObjects(
+        DefinitionExtractionEngine.extractByDefinition(
+          questionnaire = questionnaire,
+          questionnaireResponse = questionnaireResponse,
+        )
+      )
+    val conditionEntries = entries.filter { resourceType(it) == "Condition" }
+    val observationEntries = entries.filter { resourceType(it) == "Observation" }
+
+    assertEquals(
+      listOf("Asthma", "Diabetes"),
+      conditionEntries.map {
+        resourceOf(it).getValue("code").jsonObject.getValue("text").jsonPrimitive.content
+      },
+    )
+    val conditionFullUrls = conditionEntries.map(::fullUrlOf)
+    conditionFullUrls.forEach(::assertUrnUuid)
+    assertEquals(2, conditionFullUrls.toSet().size, "Each answer needs its own allocated id")
+
+    assertEquals(
+      listOf("mild", "severe"),
+      observationEntries.map { resourceOf(it).getValue("valueString").jsonPrimitive.content },
+    )
+    assertEquals(
+      conditionFullUrls,
+      observationEntries.map {
+        resourceOf(it)
+          .getValue("focus")
+          .jsonArray
+          .single()
+          .jsonObject
+          .getValue("reference")
+          .jsonPrimitive
+          .content
+      },
+    )
+  }
+
   private fun familyNameQuestionnaire(version: String?): Questionnaire =
     questionnaire(
       """
@@ -1196,6 +1335,21 @@ class DefinitionExtractionEngineTest {
       }
       """
     )
+
+  /** A `definitionExtractValue` extension for core [elementPath] set from [expression]. */
+  private fun definitionExtractValue(elementPath: String, expression: String): String =
+    """
+    {
+      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+      "extension": [
+        { "url": "definition", "valueUri": "http://hl7.org/fhir/StructureDefinition/$elementPath" },
+        {
+          "url": "expression",
+          "valueExpression": { "language": "text/fhirpath", "expression": "$expression" }
+        }
+      ]
+    }
+    """
 
   private fun fullUrlOf(entry: JsonObject): String = entry.getValue("fullUrl").jsonPrimitive.content
 
