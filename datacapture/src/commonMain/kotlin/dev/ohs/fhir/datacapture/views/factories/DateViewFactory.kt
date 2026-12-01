@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.ohs.fhir.datacapture.extensions.FhirR4DateType
@@ -52,7 +51,6 @@ import kotlin.time.ExperimentalTime
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.date_format_validation_error_msg
 import kotlin_fhir_data_capture.datacapture.generated.resources.required_text_and_new_line
-import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
@@ -63,7 +61,6 @@ internal object DateViewFactory : QuestionnaireItemViewFactory {
 
   @Composable
   override fun Content(questionnaireViewItem: QuestionnaireViewItem) {
-    val coroutineScope = rememberCoroutineScope()
     val localDateTimeFormatter = getLocalDateTimeFormatter()
     val isReadOnly =
       remember(questionnaireViewItem) {
@@ -195,21 +192,19 @@ internal object DateViewFactory : QuestionnaireItemViewFactory {
         },
         onDateInputEntry = {
           val (display, date) = it
-          coroutineScope.launch {
-            if (date != null) {
-              setQuestionnaireItemViewItemAnswer(questionnaireViewItem, date)
-              questionnaireItemAnswerLocalDate = date
+          if (date != null) {
+            setQuestionnaireItemViewItemAnswer(questionnaireViewItem, date)
+            questionnaireItemAnswerLocalDate = date
+          } else {
+            // Each time the user types in a character, parse the string and if it can be parsed
+            // into a date,
+            // set the answer in the [QuestionnaireResponse], otherwise, set the draft answer.
+            val localDate =
+              localDateTimeFormatter.parseLocalDateOrNull(display, dateInputFormat.pattern)
+            if (localDate != null) {
+              setQuestionnaireItemViewItemAnswer(questionnaireViewItem, localDate)
             } else {
-              // Each time the user types in a character, parse the string and if it can be parsed
-              // into a date,
-              // set the answer in the [QuestionnaireResponse], otherwise, set the draft answer.
-              val localDate =
-                localDateTimeFormatter.parseLocalDateOrNull(display, dateInputFormat.pattern)
-              if (localDate != null) {
-                setQuestionnaireItemViewItemAnswer(questionnaireViewItem, localDate)
-              } else {
-                questionnaireViewItem.setDraftAnswer(display)
-              }
+              questionnaireViewItem.setDraftAnswer(display)
             }
           }
         },

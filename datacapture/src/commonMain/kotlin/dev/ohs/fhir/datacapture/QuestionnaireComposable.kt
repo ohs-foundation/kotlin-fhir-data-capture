@@ -18,6 +18,7 @@ package dev.ohs.fhir.datacapture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.ohs.fhir.datacapture.extensions.flattened
+import dev.ohs.fhir.datacapture.views.components.LocalPendingTextInputs
+import dev.ohs.fhir.datacapture.views.components.PendingTextInputs
 import dev.ohs.fhir.datacapture.views.components.ValidationErrorDialog
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.coroutines.cancellation.CancellationException
@@ -99,10 +102,13 @@ fun Questionnaire(
 
   var showValidationDialog by remember { mutableStateOf(false) }
   var invalidFields by remember { mutableStateOf<List<AnnotatedString>>(emptyList()) }
+  val pendingTextInputs = remember { PendingTextInputs() }
 
   LaunchedEffect(Unit) {
     viewModel.setOnSubmitButtonClickListener {
       onSubmit {
+        // Text typed within `textInputDebounce` of Submit is not an answer yet.
+        pendingTextInputs.handlePendingText()
         val invalidValidationLinkIds =
           viewModel.validateQuestionnaireUpdateUIAndGetErrorFields(flattenedQuestionnaireItems)
         if (invalidValidationLinkIds.isNotEmpty()) {
@@ -119,7 +125,9 @@ fun Questionnaire(
   LaunchedEffect(Unit) { viewModel.setOnCancelButtonClickListener { onCancel() } }
 
   Box(modifier = Modifier.fillMaxSize()) {
-    QuestionnaireScreen(viewModel = viewModel, matchersProvider = effectiveMatchersProvider)
+    CompositionLocalProvider(LocalPendingTextInputs provides pendingTextInputs) {
+      QuestionnaireScreen(viewModel = viewModel, matchersProvider = effectiveMatchersProvider)
+    }
 
     if (showValidationDialog) {
       ValidationErrorDialog(

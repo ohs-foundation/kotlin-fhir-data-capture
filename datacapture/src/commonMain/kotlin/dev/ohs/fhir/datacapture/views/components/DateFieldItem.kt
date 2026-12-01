@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,7 +77,7 @@ internal fun DateFieldItem(
   dateInputFormat: DateInputFormat,
   selectableDates: SelectableDates?,
   parseStringToLocalDate: (String, DateFormatPattern) -> LocalDate?,
-  onDateInputEntry: (DateInput) -> Unit,
+  onDateInputEntry: suspend (DateInput) -> Unit,
 ) {
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -95,20 +96,42 @@ internal fun DateFieldItem(
 
   var showDatePickerModal by remember { mutableStateOf(false) }
   var typingJob by remember { mutableStateOf<Job?>(null) }
+  // The date input the debounce is holding back, if any.
+  var pendingDateInput by remember { mutableStateOf<DateInput?>(null) }
   val textInputDebounce = LocalDataCaptureConfig.current.textInputDebounce
   val postDelayedNewDateInput: (DateInput, Duration) -> Unit =
     remember(dateInput) {
       { newDateInput, debounce ->
         typingJob?.cancel() // Cancel previous debounce
+        pendingDateInput = newDateInput
         typingJob =
           coroutineScope.launch {
             delay(debounce) // Debounce delay
+            pendingDateInput = null
             if (newDateInput != dateInput) {
               onDateInputEntry(newDateInput)
             }
           }
       }
     }
+
+  val pendingTextInputs = LocalPendingTextInputs.current
+  DisposableEffect(dateInput, pendingTextInputs) {
+    val handlePendingText: suspend () -> Unit = {
+      val newDateInput = pendingDateInput
+      if (newDateInput == null) {
+        typingJob?.join()
+      } else {
+        typingJob?.cancel()
+        pendingDateInput = null
+        if (newDateInput != dateInput) {
+          coroutineScope.launch { onDateInputEntry(newDateInput) }.join()
+        }
+      }
+    }
+    pendingTextInputs?.add(handlePendingText)
+    onDispose { pendingTextInputs?.remove(handlePendingText) }
+  }
 
   OutlinedTextField(
     value = dateInputDisplay,
