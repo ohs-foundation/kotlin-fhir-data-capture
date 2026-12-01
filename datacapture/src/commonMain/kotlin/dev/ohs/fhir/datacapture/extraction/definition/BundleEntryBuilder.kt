@@ -81,6 +81,11 @@ internal fun extractBundleEntryForDefinitionScope(
   }
 
   scopePairs.forEach {
+    // At the Questionnaire root the scope pairs are the top-level items, which may start their own
+    // scope. For an item-level scope the single pair is the scope item itself.
+    if (scopeQuestionnaireItem == null && it.questionnaireItem.startsOwnScopeFor(scopeCanonical)) {
+      return@forEach
+    }
     applyQuestionnairePairToDefinitionScope(
       pair = it,
       questionnaire = questionnaire,

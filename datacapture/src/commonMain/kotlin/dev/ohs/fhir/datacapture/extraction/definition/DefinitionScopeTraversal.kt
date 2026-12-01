@@ -195,6 +195,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
   )
 
   pair.children.forEach {
+    if (it.questionnaireItem.startsOwnScopeFor(scopeCanonical)) return@forEach
     applyQuestionnairePairToDefinitionScope(
       pair = it,
       questionnaire = questionnaire,
@@ -206,3 +207,10 @@ internal fun applyQuestionnairePairToDefinitionScope(
     )
   }
 }
+
+/**
+ * True when this item declares its own `definitionExtract` for [scopeCanonical]. Such an item
+ * creates a separate resource, so an enclosing scope for the same canonical must not walk into it.
+ */
+internal fun Questionnaire.Item.startsOwnScopeFor(scopeCanonical: String): Boolean =
+  definitionExtractExtensions.any { canonicalMatches(it.definition, scopeCanonical) }

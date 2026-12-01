@@ -1070,6 +1070,90 @@ class DefinitionExtractionEngineTest {
     }
   }
 
+  @Test
+  fun doesNotWriteNestedSameCanonicalScopeIntoParentResource() = runTest {
+    val questionnaire =
+      questionnaire(
+        """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/nested-patients",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "mother",
+            "type": "group",
+            "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+            "item": [
+              {
+                "linkId": "mother-family",
+                "type": "string",
+                "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+              },
+              {
+                "linkId": "child",
+                "type": "group",
+                "repeats": true,
+                "extension": [ $PATIENT_DEFINITION_EXTRACT ],
+                "item": [
+                  {
+                    "linkId": "child-family",
+                    "type": "string",
+                    "definition": "http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "questionnaire": "https://ohs.dev/fhir/Questionnaire/nested-patients",
+        "status": "completed",
+        "item": [
+          {
+            "linkId": "mother",
+            "item": [
+              { "linkId": "mother-family", "answer": [ { "valueString": "Mother" } ] },
+              {
+                "linkId": "child",
+                "item": [ { "linkId": "child-family", "answer": [ { "valueString": "ChildA" } ] } ]
+              },
+              {
+                "linkId": "child",
+                "item": [ { "linkId": "child-family", "answer": [ { "valueString": "ChildB" } ] } ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+      )
+
+    val entries =
+      bundleEntryObjects(
+        DefinitionExtractionEngine.extractByDefinition(
+          questionnaire = questionnaire,
+          questionnaireResponse = questionnaireResponse,
+        )
+      )
+
+    assertEquals(
+      listOf(listOf("Mother"), listOf("ChildA"), listOf("ChildB")),
+      entries.map { entry ->
+        resourceOf(entry).getValue("name").jsonArray.map {
+          it.jsonObject.getValue("family").jsonPrimitive.content
+        }
+      },
+    )
+  }
+
   private fun familyNameQuestionnaire(version: String?): Questionnaire =
     questionnaire(
       """
