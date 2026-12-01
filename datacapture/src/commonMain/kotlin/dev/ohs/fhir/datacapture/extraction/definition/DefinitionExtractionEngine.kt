@@ -28,6 +28,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
+internal const val EXTENSION_DEFINITION_EXTRACT_URL: String =
+  "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract"
+
+internal const val EXTENSION_DEFINITION_EXTRACT_VALUE_URL: String =
+  "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue"
+
 /**
  * Implements the SDC definition-based extraction workflow for completed [QuestionnaireResponse]s.
  *
@@ -41,29 +47,14 @@ import kotlinx.serialization.json.buildJsonObject
  *
  * Reference: https://build.fhir.org/ig/HL7/sdc/en/extraction.html#definition-extract
  */
-internal const val EXTENSION_DEFINITION_EXTRACT_URL: String =
-  "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract"
-
-internal const val EXTENSION_DEFINITION_EXTRACT_VALUE_URL: String =
-  "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue"
-
 object DefinitionExtractionEngine {
+  /** True when [questionnaire] declares a `definitionExtract` at its root or on any item. */
   fun canExtract(questionnaire: Questionnaire): Boolean =
     questionnaire.extension.any { it.url == EXTENSION_DEFINITION_EXTRACT_URL } ||
       questionnaire.item.any { it.hasDefinitionExtractRecursively() }
 
-  fun extractByDefinition(
-    questionnaire: Questionnaire,
-    questionnaireResponse: QuestionnaireResponse,
-  ): Bundle =
-    extractByDefinition(
-      questionnaire = questionnaire,
-      questionnaireResponse = questionnaireResponse,
-      resolveProfileResourceType = null,
-    )
-
   /**
-   * Extracts resources using SDC definition-based rules with an optional custom profile resolver.
+   * Extracts resources from [questionnaireResponse] using SDC definition-based rules.
    *
    * Some `definitionExtract.definition` canonicals point at custom StructureDefinitions whose last
    * URL segment is the profile id rather than a core FHIR resource type. When local typed
@@ -78,7 +69,7 @@ object DefinitionExtractionEngine {
   fun extractByDefinition(
     questionnaire: Questionnaire,
     questionnaireResponse: QuestionnaireResponse,
-    resolveProfileResourceType: ((String) -> String?)?,
+    resolveProfileResourceType: ((String) -> String?)? = null,
   ): Bundle {
     requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
