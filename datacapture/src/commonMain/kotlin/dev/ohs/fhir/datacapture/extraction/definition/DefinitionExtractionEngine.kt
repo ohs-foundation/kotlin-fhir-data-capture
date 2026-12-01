@@ -19,6 +19,7 @@ import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.packRepeatedGroups
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -142,14 +143,17 @@ object DefinitionExtractionEngine {
     // URLs without version, and the versions only when both sides state one.
     val responseVersion = responseCanonical.canonicalVersion
     val questionnaireVersion = questionnaire.version?.value
-    require(
+    val matches =
       questionnaireUrl != null &&
         canonicalMatches(responseCanonical, questionnaireUrl) &&
         (responseVersion == null ||
           questionnaireVersion == null ||
           responseVersion == questionnaireVersion)
-    ) {
-      "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire ${questionnaireResponse.questionnaire?.value})"
+    if (!matches) {
+      throw InvalidExtractionInputException(
+        "Mismatching Questionnaire $questionnaireUrl and QuestionnaireResponse " +
+          "(for Questionnaire $responseCanonical)"
+      )
     }
   }
 }

@@ -1041,7 +1041,7 @@ class DefinitionExtractionEngineTest {
 
   @Test
   fun rejectsResponseForDifferentQuestionnaireVersion() = runTest {
-    assertFailsWith<IllegalArgumentException> {
+    assertFailsWith<DataExtractionException> {
       DefinitionExtractionEngine.extractByDefinition(
         questionnaire = familyNameQuestionnaire(version = "2.0"),
         questionnaireResponse =
@@ -2304,7 +2304,7 @@ class DefinitionExtractionEngineTest {
 
   @Test
   fun rejectsResponseForDifferentQuestionnaireUrl() = runTest {
-    assertFailsWith<IllegalArgumentException> {
+    assertFailsWith<DataExtractionException> {
       DefinitionExtractionEngine.extractByDefinition(
         questionnaire = familyNameQuestionnaire(version = null),
         questionnaireResponse =
