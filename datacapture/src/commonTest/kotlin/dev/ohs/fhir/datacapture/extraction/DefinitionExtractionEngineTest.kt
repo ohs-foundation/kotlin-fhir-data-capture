@@ -1534,6 +1534,73 @@ class DefinitionExtractionEngineTest {
     assertEquals("12345", identifier.getValue("value").jsonPrimitive.content)
   }
 
+  @Test
+  fun doesNotDuplicateProfileAlreadySetByDefinitionExtractValue() = runTest {
+    val patient =
+      resourceOf(
+        extractEntries(
+            questionnaireJson =
+              """
+            {
+              "resourceType": "Questionnaire",
+              "url": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "active",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "type": "group",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+                      "extension": [
+                        { "url": "definition", "valueCanonical": "$MY_PATIENT_PROFILE" }
+                      ]
+                    },
+                    {
+                      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+                      "extension": [
+                        { "url": "definition", "valueUri": "$MY_PATIENT_PROFILE#Patient.meta.profile" },
+                        { "url": "fixed-value", "valueCanonical": "$MY_PATIENT_PROFILE" }
+                      ]
+                    }
+                  ],
+                  "item": [
+                    {
+                      "linkId": "family",
+                      "type": "string",
+                      "definition": "$MY_PATIENT_PROFILE#Patient.name.family"
+                    }
+                  ]
+                }
+              ]
+            }
+            """,
+            responseJson =
+              """
+            {
+              "resourceType": "QuestionnaireResponse",
+              "questionnaire": "https://ohs.dev/fhir/Questionnaire/q",
+              "status": "completed",
+              "item": [
+                {
+                  "linkId": "patient",
+                  "item": [ { "linkId": "family", "answer": [ { "valueString": "Doe" } ] } ]
+                }
+              ]
+            }
+            """,
+          )
+          .single()
+      )
+
+    assertEquals(
+      listOf(MY_PATIENT_PROFILE),
+      patient.getValue("meta").jsonObject.getValue("profile").jsonArray.map {
+        it.jsonPrimitive.content
+      },
+    )
+  }
+
   private suspend fun extractEntries(
     questionnaireJson: String,
     responseJson: String,
@@ -1648,6 +1715,8 @@ class DefinitionExtractionEngineTest {
   private fun resourceOf(entry: JsonObject): JsonObject = entry.getValue("resource").jsonObject
 
   private companion object {
+    const val MY_PATIENT_PROFILE = "https://ohs.dev/fhir/StructureDefinition/MyPatient"
+
     const val PATIENT_DEFINITION_EXTRACT =
       """
       {

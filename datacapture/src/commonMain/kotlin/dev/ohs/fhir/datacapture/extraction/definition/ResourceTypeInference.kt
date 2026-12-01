@@ -116,5 +116,9 @@ internal fun addProfileIfNeeded(
   val profiles =
     (metaNode.values["profile"] as? MutableJsonArray)
       ?: MutableJsonArray().also { metaNode.values["profile"] = it }
-  profiles.values.add(MutableJsonLiteral(JsonPrimitive(definitionCanonical)))
+  val profile = JsonPrimitive(definitionCanonical)
+  // A `definitionExtractValue` may already have written the profile to `meta.profile`.
+  if (profiles.values.none { it.toJsonElement() == profile }) {
+    profiles.values.add(MutableJsonLiteral(profile))
+  }
 }
