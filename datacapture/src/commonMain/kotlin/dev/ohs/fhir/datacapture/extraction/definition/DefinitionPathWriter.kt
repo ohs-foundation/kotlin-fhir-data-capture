@@ -177,9 +177,11 @@ private fun encodeValueForField(rawValue: Any, fieldDescriptor: SerialDescriptor
         is Quantity -> "value".takeIf { fieldDescriptor.serialName.endsWith(".value") }
         else -> null
       }
-    flattenedKey?.let { key ->
-      return encoded[key] ?: JsonPrimitive("")
-    }
+    return flattenedKey?.let { encoded[it] }
+      ?: throw IllegalArgumentException(
+        "Cannot write ${rawValue::class.simpleName} into primitive element " +
+          "'${fieldDescriptor.serialName}'."
+      )
   }
 
   return encoded
