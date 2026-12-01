@@ -1374,6 +1374,85 @@ class DefinitionExtractionEngineTest {
     )
   }
 
+  @Test
+  fun writesFixedValuesOfEveryType() = runTest {
+    val questionnaire =
+      questionnaire(
+        """
+      {
+        "resourceType": "Questionnaire",
+        "url": "https://ohs.dev/fhir/Questionnaire/fixed-values",
+        "status": "active",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtract",
+            "extension": [
+              {
+                "url": "definition",
+                "valueCanonical": "http://hl7.org/fhir/StructureDefinition/Observation"
+              }
+            ]
+          },
+          ${fixedDefinitionExtractValue("Observation#Observation.id", """"valueId": "obs-1"""")},
+          ${fixedDefinitionExtractValue("Observation#Observation.status", """"valueCode": "final"""")},
+          ${fixedDefinitionExtractValue("Observation#Observation.code", """"valueCodeableConcept": { "text": "Height" }""")},
+          ${fixedDefinitionExtractValue("Observation#Observation.issued", """"valueInstant": "2026-01-02T03:04:05Z"""")},
+          ${fixedDefinitionExtractValue("Observation#Observation.meta", """"valueMeta": { "tag": [ { "code": "extracted" } ] }""")},
+          ${fixedDefinitionExtractValue(
+          "Observation#Observation.value[x]",
+          """"valueRange": { "low": { "value": 1 }, "high": { "value": 2 } }""",
+        )}
+        ],
+        "item": [ { "linkId": "unused", "type": "string" } ]
+      }
+      """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "questionnaire": "https://ohs.dev/fhir/Questionnaire/fixed-values",
+        "status": "completed"
+      }
+      """
+      )
+
+    val observation =
+      resourceOf(
+        bundleEntryObjects(
+            DefinitionExtractionEngine.extractByDefinition(
+              questionnaire = questionnaire,
+              questionnaireResponse = questionnaireResponse,
+            )
+          )
+          .single()
+      )
+
+    assertEquals("obs-1", observation.getValue("id").jsonPrimitive.content)
+    assertEquals("2026-01-02T03:04:05Z", observation.getValue("issued").jsonPrimitive.content)
+    assertEquals(
+      "extracted",
+      observation
+        .getValue("meta")
+        .jsonObject
+        .getValue("tag")
+        .jsonArray
+        .single()
+        .jsonObject
+        .getValue("code")
+        .jsonPrimitive
+        .content,
+    )
+    val range = observation.getValue("valueRange").jsonObject
+    assertEquals(
+      listOf("1", "2"),
+      listOf("low", "high").map {
+        range.getValue(it).jsonObject.getValue("value").jsonPrimitive.content
+      },
+    )
+  }
+
   private fun familyNameQuestionnaire(version: String?): Questionnaire =
     questionnaire(
       """
@@ -1428,6 +1507,18 @@ class DefinitionExtractionEngineTest {
           "url": "expression",
           "valueExpression": { "language": "text/fhirpath", "expression": "$expression" }
         }
+      ]
+    }
+    """
+
+  /** A `definitionExtractValue` extension for core [elementPath] set to the fixed [valueJson]. */
+  private fun fixedDefinitionExtractValue(elementPath: String, valueJson: String): String =
+    """
+    {
+      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue",
+      "extension": [
+        { "url": "definition", "valueUri": "http://hl7.org/fhir/StructureDefinition/$elementPath" },
+        { "url": "fixed-value", $valueJson }
       ]
     }
     """

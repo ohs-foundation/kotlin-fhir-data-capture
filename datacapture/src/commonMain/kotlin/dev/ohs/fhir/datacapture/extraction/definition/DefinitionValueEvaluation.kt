@@ -16,6 +16,7 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.QUESTIONNAIRE_RESPONSE_VARIABLE
+import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.extensions.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Expression
@@ -64,7 +65,7 @@ internal fun applyDefinitionExtractValueDirectives(
             responseItem = responseItem,
             allocateIds = allocateIds,
           )
-        } ?: config.fixedValue?.let(::fixedValueToRawValue)?.let(::listOf) ?: emptyList()
+        } ?: config.fixedValue?.elementValue?.let(::listOf) ?: emptyList()
 
       if (rawValues.isEmpty()) {
         return@forEach
@@ -165,51 +166,3 @@ internal fun evaluateDefinitionExtractExpressionToString(
       ),
     path = "definition extraction expression '$expression'",
   ) ?: ""
-
-private fun fixedValueToRawValue(fixedValue: Extension.Value): Any =
-  when (fixedValue) {
-    is Extension.Value.Boolean -> fixedValue.value
-
-    is Extension.Value.Code -> fixedValue.value
-
-    is Extension.Value.CodeableConcept -> fixedValue.value
-
-    is Extension.Value.Coding -> fixedValue.value
-
-    is Extension.Value.Date -> fixedValue.value
-
-    is Extension.Value.DateTime -> fixedValue.value
-
-    is Extension.Value.Decimal -> fixedValue.value
-
-    is Extension.Value.Identifier -> fixedValue.value
-
-    is Extension.Value.Integer -> fixedValue.value
-
-    is Extension.Value.Meta -> fixedValue.value
-
-    is Extension.Value.Quantity -> fixedValue.value
-
-    is Extension.Value.Reference -> fixedValue.value
-
-    is Extension.Value.String -> fixedValue.value
-
-    is Extension.Value.Time -> fixedValue.value
-
-    is Extension.Value.Uri -> fixedValue.value
-
-    is Extension.Value.Canonical -> fixedValue.value
-
-    is Extension.Value.Attachment -> fixedValue.value
-
-    is Extension.Value.HumanName -> fixedValue.value
-
-    is Extension.Value.ContactPoint -> fixedValue.value
-
-    is Extension.Value.Period -> fixedValue.value
-
-    else ->
-      error(
-        "Unsupported fixed value type ${fixedValue::class.simpleName} in definition-based extraction"
-      )
-  }

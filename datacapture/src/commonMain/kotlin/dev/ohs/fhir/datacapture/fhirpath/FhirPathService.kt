@@ -27,17 +27,27 @@ import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.fhirpath.types.FhirPathQuantity
 import dev.ohs.fhir.fhirpath.types.FhirPathTime
 import dev.ohs.fhir.model.r4.Address
+import dev.ohs.fhir.model.r4.Age
 import dev.ohs.fhir.model.r4.Annotation
 import dev.ohs.fhir.model.r4.Attachment
+import dev.ohs.fhir.model.r4.Base64Binary
 import dev.ohs.fhir.model.r4.Boolean as FhirBoolean
 import dev.ohs.fhir.model.r4.Canonical
 import dev.ohs.fhir.model.r4.Code
 import dev.ohs.fhir.model.r4.CodeableConcept
 import dev.ohs.fhir.model.r4.Coding
+import dev.ohs.fhir.model.r4.ContactDetail
 import dev.ohs.fhir.model.r4.ContactPoint
+import dev.ohs.fhir.model.r4.Contributor
+import dev.ohs.fhir.model.r4.Count
+import dev.ohs.fhir.model.r4.DataRequirement
 import dev.ohs.fhir.model.r4.Date
 import dev.ohs.fhir.model.r4.DateTime
 import dev.ohs.fhir.model.r4.Decimal
+import dev.ohs.fhir.model.r4.Distance
+import dev.ohs.fhir.model.r4.Dosage
+import dev.ohs.fhir.model.r4.Duration
+import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.FhirDateTime
 import dev.ohs.fhir.model.r4.HumanName
 import dev.ohs.fhir.model.r4.Id
@@ -45,16 +55,28 @@ import dev.ohs.fhir.model.r4.Identifier
 import dev.ohs.fhir.model.r4.Instant
 import dev.ohs.fhir.model.r4.Integer
 import dev.ohs.fhir.model.r4.Markdown
+import dev.ohs.fhir.model.r4.Meta
+import dev.ohs.fhir.model.r4.Money
 import dev.ohs.fhir.model.r4.Oid
+import dev.ohs.fhir.model.r4.ParameterDefinition
 import dev.ohs.fhir.model.r4.Period
 import dev.ohs.fhir.model.r4.PositiveInt
 import dev.ohs.fhir.model.r4.Quantity
+import dev.ohs.fhir.model.r4.Range
+import dev.ohs.fhir.model.r4.Ratio
 import dev.ohs.fhir.model.r4.Reference
+import dev.ohs.fhir.model.r4.RelatedArtifact
 import dev.ohs.fhir.model.r4.Resource
+import dev.ohs.fhir.model.r4.SampledData
+import dev.ohs.fhir.model.r4.Signature
 import dev.ohs.fhir.model.r4.String as FhirString
 import dev.ohs.fhir.model.r4.Time
+import dev.ohs.fhir.model.r4.Timing
+import dev.ohs.fhir.model.r4.TriggerDefinition
+import dev.ohs.fhir.model.r4.UnsignedInt
 import dev.ohs.fhir.model.r4.Uri
 import dev.ohs.fhir.model.r4.Url
+import dev.ohs.fhir.model.r4.UsageContext
 import dev.ohs.fhir.model.r4.Uuid
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -439,6 +461,12 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
 
     is Uuid -> JsonPrimitive(value.value)
 
+    is UnsignedInt -> JsonPrimitive(value.value)
+
+    is Base64Binary -> JsonPrimitive(value.value)
+
+    is Instant -> JsonPrimitive(value.value?.toString())
+
     else -> null
   }
 
@@ -488,6 +516,26 @@ private fun structuredJsonElementOrNull(json: Json, value: Any): JsonElement? =
     is ContactPoint -> json.encodeToJsonElement(ContactPoint.serializer(), value)
     is Period -> json.encodeToJsonElement(Period.serializer(), value)
     is Annotation -> json.encodeToJsonElement(Annotation.serializer(), value)
+    is Age -> json.encodeToJsonElement(Age.serializer(), value)
+    is Count -> json.encodeToJsonElement(Count.serializer(), value)
+    is Distance -> json.encodeToJsonElement(Distance.serializer(), value)
+    is Duration -> json.encodeToJsonElement(Duration.serializer(), value)
+    is Money -> json.encodeToJsonElement(Money.serializer(), value)
+    is Range -> json.encodeToJsonElement(Range.serializer(), value)
+    is Ratio -> json.encodeToJsonElement(Ratio.serializer(), value)
+    is SampledData -> json.encodeToJsonElement(SampledData.serializer(), value)
+    is Signature -> json.encodeToJsonElement(Signature.serializer(), value)
+    is Timing -> json.encodeToJsonElement(Timing.serializer(), value)
+    is Meta -> json.encodeToJsonElement(Meta.serializer(), value)
+    is Dosage -> json.encodeToJsonElement(Dosage.serializer(), value)
+    is ContactDetail -> json.encodeToJsonElement(ContactDetail.serializer(), value)
+    is Contributor -> json.encodeToJsonElement(Contributor.serializer(), value)
+    is DataRequirement -> json.encodeToJsonElement(DataRequirement.serializer(), value)
+    is Expression -> json.encodeToJsonElement(Expression.serializer(), value)
+    is ParameterDefinition -> json.encodeToJsonElement(ParameterDefinition.serializer(), value)
+    is RelatedArtifact -> json.encodeToJsonElement(RelatedArtifact.serializer(), value)
+    is TriggerDefinition -> json.encodeToJsonElement(TriggerDefinition.serializer(), value)
+    is UsageContext -> json.encodeToJsonElement(UsageContext.serializer(), value)
     is Resource -> json.encodeToJsonElement(Resource.serializer(), value)
     else -> null
   }
