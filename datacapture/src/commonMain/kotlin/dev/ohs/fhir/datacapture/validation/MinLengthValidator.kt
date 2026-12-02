@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.validation
 
+import dev.ohs.fhir.datacapture.extensions.primitiveValueAsString
 import dev.ohs.fhir.model.r4.Extension
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.min_length_validation_error_msg
@@ -39,9 +40,8 @@ internal object MinLengthValidator :
     url = MIN_LENGTH_EXTENSION_URL,
     predicate = { constraintValue, answer ->
       val minLengthValue = constraintValue.asInteger()?.value?.value
-      answer.value != null &&
-        minLengthValue != null &&
-        (answer.value!!.asString()?.value?.value ?: "").length < minLengthValue
+      val answerString = answer.primitiveValueAsString
+      minLengthValue != null && answerString != null && answerString.length < minLengthValue
     },
     messageGenerator = { constraintValue: Extension.Value ->
       getString(
