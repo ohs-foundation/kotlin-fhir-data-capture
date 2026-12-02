@@ -17,7 +17,6 @@ package dev.ohs.fhir.datacapture
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -34,10 +33,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.runComposeUiTest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.testing.TestLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
@@ -260,6 +259,19 @@ class UIQuestionnaireTest {
     onAllNodes(hasTestTag(REPEATED_GROUP_INSTANCE_HEADER_TITLE_TAG)).assertCountEquals(2)
     onAllNodes(hasTestTag(DELETE_REPEATED_GROUP_ITEM_BUTTON_TAG)).assertCountEquals(2)
   }
+
+  @Test
+  fun responseWithoutUnansweredItemsUnderGroupWithoutRepeats_shouldDisplayAllItems() =
+    runComposeUiTest {
+      setQuestionnaireContent(
+        "files/group_without_repeats.json",
+        responseFileName = "files/group_without_repeats_sparse_response.json",
+      )
+
+      onNodeWithText("Question A").assertIsDisplayed()
+      onNodeWithText("Question B").assertIsDisplayed()
+      onNodeWithText("Question C").assertIsDisplayed()
+    }
 
   @Test
   fun shouldHideNextButtonOnLastPage() = runComposeUiTest {
