@@ -38,9 +38,8 @@ internal fun inferResourceType(
   }
 
   val hintedResourceTypes =
-    (rootDirectives.asSequence().map { it.definition } +
+    (rootDirectives.asSequence().mapNotNull { it.definitionFor(definitionCanonical) } +
         scopePairs.asSequence().flatMap { it.resourceTypeHintsRecursively(definitionCanonical) })
-      .filter { definitionPath -> canonicalMatches(definitionPath.canonical, definitionCanonical) }
       .map(DefinitionPath::resourceType)
       .distinct()
       .toList()
@@ -72,7 +71,7 @@ private fun QuestionnaireItemResponsePair.resourceTypeHintsRecursively(
   canonical: String
 ): Sequence<DefinitionPath> = sequence {
   definitionPathFor(canonical)?.let { yield(it) }
-  yieldAll(definitionExtractValues.map { it.definition })
+  yieldAll(definitionExtractValues.mapNotNull { it.definitionFor(canonical) })
   scopeInstances.forEach { instance ->
     instance.children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively(canonical)) }
   }

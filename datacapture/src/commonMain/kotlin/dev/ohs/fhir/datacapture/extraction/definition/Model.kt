@@ -45,10 +45,14 @@ internal data class DefinitionExtractConfig(
  * directive's canonical definition matches the active `definitionExtract` scope.
  */
 internal data class DefinitionExtractValueConfig(
-  val definition: DefinitionPath,
+  val definition: String,
   val expression: Expression?,
   val fixedValue: Extension.Value?,
-)
+) {
+  /** The directive's `definition` parsed, when it is for [canonical]; null otherwise. */
+  fun definitionFor(canonical: String): DefinitionPath? =
+    parseDefinitionPathFor(definition, canonical)
+}
 
 /**
  * Parsed form of a `Questionnaire.item.definition` or `definitionExtractValue.definition`.
@@ -115,10 +119,7 @@ internal class QuestionnaireItemResponsePair(
    * parsed.
    */
   fun definitionPathFor(canonical: String): DefinitionPath? =
-    questionnaireItem.definition
-      ?.value
-      ?.takeIf { canonicalMatches(it.substringBefore('#'), canonical) }
-      ?.let(::parseDefinitionPath)
+    questionnaireItem.definition?.value?.let { parseDefinitionPathFor(it, canonical) }
 
   /** True when this item, or an item below it, has an answer value. */
   val hasContent: Boolean by lazy {

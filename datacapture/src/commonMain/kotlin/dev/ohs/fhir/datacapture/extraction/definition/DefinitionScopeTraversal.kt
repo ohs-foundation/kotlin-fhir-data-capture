@@ -85,17 +85,45 @@ internal fun applyQuestionnairePairToDefinitionScope(
 
   val allocateIds = inheritedAllocateIds + pair.allocatedIds
   val definitionPath = pair.definitionPathFor(resource.canonical)
+  val anchorPath =
+    definitionPath?.let { computeItemAnchorPath(pair.questionnaireItem, it.pathSegments) }
+  // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate` inside
+  // a `Patient.name` group) is anchored at the resource root instead.
+  val baseAnchor =
+    if (anchorPath == null || anchorPath.startsWithPath(parentAnchor.path)) {
+      parentAnchor
+    } else {
+      resource.root
+    }
+
+  // Several answers to a single-value element under a list element, e.g. a repeating
+  // `Patient.identifier.value`: each answer gets its own list element, with the item's values and
+  // child items, as if it were a repetition.
+  val firstAnswer = pair.responseItem.answer.firstNotNullOfOrNull { it.elementValue }
+  if (
+    definitionPath != null &&
+      firstAnswer != null &&
+      pair.answerInstances.size > 1 &&
+      repeatsListElementPerValue(baseAnchor, definitionPath.pathSegments, firstAnswer)
+  ) {
+    for (answer in pair.answerInstances) {
+      applyQuestionnairePairToDefinitionScope(
+        answer,
+        resource,
+        inputs,
+        inheritedAllocateIds,
+        parentAnchor,
+      )
+    }
+    return
+  }
+
   val directAnchor =
-    definitionPath?.let { path ->
-      val anchorPath = computeItemAnchorPath(pair.questionnaireItem, path.pathSegments)
-      // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate`
-      // inside a `Patient.name` group) is anchored at the resource root instead.
-      val baseAnchor =
-        if (anchorPath.startsWithPath(parentAnchor.path)) parentAnchor else resource.root
-      if (anchorPath == baseAnchor.path) {
+    anchorPath?.let {
+      if (it == baseAnchor.path) {
         baseAnchor
       } else {
-        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = anchorPath)
+        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it)
       }
     }
 

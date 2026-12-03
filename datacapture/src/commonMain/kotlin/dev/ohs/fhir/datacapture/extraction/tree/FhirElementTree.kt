@@ -36,6 +36,42 @@ internal class FhirField(val name: String, val descriptor: SerialDescriptor, val
     get() = if (isList) descriptor.getElementDescriptor(0) else descriptor
 }
 
+/**
+ * The field named [name] of the element this descriptor describes. A choice element (`value` for
+ * `value[x]`) resolves to the variant for [sample]'s type, see [choiceTypeCandidates].
+ *
+ * @throws IllegalArgumentException if there is no such field, or no variant for [sample]
+ */
+internal fun SerialDescriptor.fhirField(name: String, sample: Any? = null): FhirField {
+  val index = getElementIndex(name)
+  if (index != CompositeDecoder.UNKNOWN_NAME) {
+    return fieldAt(index)
+  }
+  val isChoice = (0 until elementsCount).any { getElementName(it).isVariantOf(name) }
+  require(isChoice) { "Field '$name' was not found in $serialName" }
+  requireNotNull(sample) { "Cannot resolve choice '$name' without a value." }
+  val variantIndex =
+    choiceTypeCandidates(sample)
+      .map { getElementIndex(name + it) }
+      .firstOrNull { it != CompositeDecoder.UNKNOWN_NAME }
+      ?: throw IllegalArgumentException(
+        "Choice field '$name' does not support value type '${sample::class.simpleName}'."
+      )
+  return fieldAt(variantIndex)
+}
+
+private fun SerialDescriptor.fieldAt(index: Int): FhirField {
+  val fieldDescriptor = getElementDescriptor(index)
+  return FhirField(
+    name = getElementName(index),
+    descriptor = fieldDescriptor,
+    isList = fieldDescriptor.kind == StructureKind.LIST,
+  )
+}
+
+private fun String.isVariantOf(name: String) =
+  length > name.length && startsWith(name) && this[name.length].isUpperCase()
+
 /** A value in the tree: an element, a list, or a JSON literal (e.g. a primitive). */
 internal sealed interface TreeValue {
   fun toJsonElement(): JsonElement
@@ -52,30 +88,8 @@ internal sealed interface TreeValue {
 internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
   private val values = mutableMapOf<String, TreeValue>()
 
-  /**
-   * The field named [name]. A choice element (`value` for `value[x]`) resolves to the variant for
-   * [sample]'s type, see [choiceTypeCandidates].
-   *
-   * @throws IllegalArgumentException if there is no such field, or no variant for [sample]
-   */
-  fun field(name: String, sample: Any? = null): FhirField {
-    val index = descriptor.getElementIndex(name)
-    if (index != CompositeDecoder.UNKNOWN_NAME) {
-      return fieldAt(index)
-    }
-    val isChoice =
-      (0 until descriptor.elementsCount).any { descriptor.getElementName(it).isVariantOf(name) }
-    require(isChoice) { "Field '$name' was not found in ${descriptor.serialName}" }
-    requireNotNull(sample) { "Cannot resolve choice '$name' without a value." }
-    val variantIndex =
-      choiceTypeCandidates(sample)
-        .map { descriptor.getElementIndex(name + it) }
-        .firstOrNull { it != CompositeDecoder.UNKNOWN_NAME }
-        ?: throw IllegalArgumentException(
-          "Choice field '$name' does not support value type '${sample::class.simpleName}'."
-        )
-    return fieldAt(variantIndex)
-  }
+  /** The field named [name], see [fhirField]. */
+  fun field(name: String, sample: Any? = null): FhirField = descriptor.fhirField(name, sample)
 
   /**
    * The element in complex [field]: a new element appended for a list, or the existing (else new)
@@ -134,28 +148,19 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
 
   override fun toJsonElement(): JsonElement = toJsonObject()
 
-  /** This element as JSON, with [resourceType] for a resource. */
+  /**
+   * This element as JSON, with [resourceType] for a resource. Elements and lists left empty are
+   * omitted, as FHIR elements must have content.
+   */
   fun toJsonObject(resourceType: String? = null): JsonObject = buildJsonObject {
     resourceType?.let { put("resourceType", JsonPrimitive(it)) }
     for ((name, value) in values) {
-      value.toJsonElement().takeIf { it != JsonNull }?.let { put(name, it) }
+      value.toJsonElement().takeUnless { it.isEmpty() }?.let { put(name, it) }
     }
-  }
-
-  private fun fieldAt(index: Int): FhirField {
-    val fieldDescriptor = descriptor.getElementDescriptor(index)
-    return FhirField(
-      name = descriptor.getElementName(index),
-      descriptor = fieldDescriptor,
-      isList = fieldDescriptor.kind == StructureKind.LIST,
-    )
   }
 
   private fun listFor(field: FhirField): TreeList =
     values[field.name] as? TreeList ?: TreeList().also { values[field.name] = it }
-
-  private fun String.isVariantOf(name: String) =
-    length > name.length && startsWith(name) && this[name.length].isUpperCase()
 
   private companion object {
     /**
@@ -186,9 +191,13 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
 
 private class TreeList(val values: MutableList<TreeValue> = mutableListOf()) : TreeValue {
   override fun toJsonElement(): JsonElement = buildJsonArray {
-    values.forEach { add(it.toJsonElement()) }
+    values.map { it.toJsonElement() }.filterNot { it.isEmpty() }.forEach(::add)
   }
 }
+
+/** True for JSON that carries no content: null, `{}` or `[]`. */
+private fun JsonElement.isEmpty(): Boolean =
+  this == JsonNull || (this is JsonObject && isEmpty()) || (this is JsonArray && isEmpty())
 
 private class TreeLiteral(val value: JsonElement) : TreeValue {
   override fun toJsonElement(): JsonElement = value

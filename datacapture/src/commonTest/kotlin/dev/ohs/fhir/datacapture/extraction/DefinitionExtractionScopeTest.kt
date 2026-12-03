@@ -97,6 +97,103 @@ class DefinitionExtractionScopeTest {
   }
 
   @Test
+  fun repeatsListElementForEachAnswerToSingleValueElementBelowIt() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                question(
+                  "mrn",
+                  definition = core("Patient.identifier.value"),
+                  repeats = true,
+                  extensions =
+                    fixedDefinitionExtractValue(
+                      core("Patient.identifier.system"),
+                      "\"valueUri\": \"https://ohs.dev/mrn\"",
+                    ),
+                )
+            )
+          ),
+          responseJson(responseGroup("patient", answered("mrn", string("123"), string("456")))),
+        )
+        .singleResource<Patient>()
+
+    // SDC: for a repeating item, the last list element on the path repeats, here the Identifier.
+    assertEquals(
+      listOf("https://ohs.dev/mrn" to "123", "https://ohs.dev/mrn" to "456"),
+      patient.identifier.map { it.system?.value to it.value?.value },
+    )
+  }
+
+  @Test
+  fun omitsElementOfGroupWhoseAnswersBelongToAnotherResource() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                """
+                ${familyQuestion()},
+                ${group(
+              "contact",
+              definition = core("Patient.contact"),
+              items = question("contact-name", definition = core("RelatedPerson.name.text")),
+            )}
+                """
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answered("family", string("Doe")),
+              responseGroup("contact", answered("contact-name", string("Jane"))),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // FHIR elements must have content, so the group's empty Patient.contact is left out.
+    assertTrue(patient.contact.isEmpty())
+  }
+
+  @Test
+  fun skipsAnswerWithoutValue() {
+    val dataAbsent =
+      """
+      "_valueString": {
+        "extension": [
+          { "url": "http://hl7.org/fhir/StructureDefinition/data-absent-reason", "valueCode": "asked-declined" }
+        ]
+      }
+      """
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                """
+                ${familyQuestion()},
+                ${question("given", definition = core("Patient.identifier.value"), repeats = true)}
+                """
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answered("family", string("Doe")),
+              answered("given", dataAbsent),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // An answer with only an extension has no value to write, and must not drop the Patient.
+    assertEquals(listOf("Doe"), patient.name.families)
+    assertTrue(patient.identifier.isEmpty())
+  }
+
+  @Test
   fun writesChildOfQuestionIntoTheQuestionsListElement() {
     val patient =
       extract(

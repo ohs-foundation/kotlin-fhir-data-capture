@@ -36,33 +36,31 @@ internal fun applyDefinitionExtractValueDirectives(
   parentAnchor: AnchorContext,
   directAnchor: AnchorContext?,
 ) {
-  directives
-    .filter { canonicalMatches(it.definition.canonical, resource.canonical) }
-    .forEach { config ->
-      val rawValues =
-        config.expression?.expression?.value?.let(scope::evaluate)
-          ?: listOfNotNull(config.fixedValue?.elementValue)
-      if (rawValues.isEmpty()) {
-        return@forEach
+  directives.forEach { config ->
+    val definitionPath = config.definitionFor(resource.canonical)?.pathSegments ?: return@forEach
+    val rawValues =
+      config.expression?.expression?.value?.let(scope::evaluate)
+        ?: listOfNotNull(config.fixedValue?.elementValue)
+    if (rawValues.isEmpty()) {
+      return@forEach
+    }
+
+    val targetAnchor =
+      when {
+        directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
+
+        parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
+          parentAnchor
+
+        else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
       }
 
-      val definitionPath = config.definition.pathSegments
-      val targetAnchor =
-        when {
-          directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
-
-          parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
-            parentAnchor
-
-          else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
-        }
-
-      writeValuesToDefinitionPath(
-        anchor = targetAnchor,
-        fullPath = definitionPath,
-        rawValues = rawValues,
-      )
-    }
+    writeValuesToDefinitionPath(
+      anchor = targetAnchor,
+      fullPath = definitionPath,
+      rawValues = rawValues,
+    )
+  }
 }
 
 /**

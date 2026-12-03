@@ -238,6 +238,22 @@ class DefinitionExtractionValueTest {
   }
 
   @Test
+  fun writesFreeTextAnswerAsCodeableConceptText() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(items = question("marital", "open-choice", core("Patient.maritalStatus")))
+          ),
+          responseJson(responseGroup("patient", answered("marital", string("Partnered")))),
+        )
+        .singleResource<Patient>()
+
+    // An open-choice answer may be free text, which goes into the CodeableConcept's text.
+    assertEquals("Partnered", patient.maritalStatus?.text?.value)
+    assertTrue(patient.maritalStatus?.coding.orEmpty().isEmpty())
+  }
+
+  @Test
   fun convertsCodingToCodeAndStringToReference() {
     val observation =
       extract(

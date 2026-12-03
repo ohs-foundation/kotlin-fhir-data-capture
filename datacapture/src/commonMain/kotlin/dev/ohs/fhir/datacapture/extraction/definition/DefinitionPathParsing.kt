@@ -81,13 +81,7 @@ private fun parseDefinitionExtract(extension: Extension): DefinitionExtractConfi
 
 private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValueConfig {
   val definition =
-    extension.extension
-      .firstOrNull { it.url == "definition" }
-      ?.value
-      ?.asUri()
-      ?.value
-      ?.value
-      ?.let(::parseDefinitionPath)
+    extension.extension.firstOrNull { it.url == "definition" }?.value?.asUri()?.value?.value
       ?: error("definitionExtractValue extension is missing its definition uri")
   val expression =
     extension.extension.firstOrNull { it.url == "expression" }?.value?.asExpression()?.value
@@ -104,6 +98,16 @@ private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtract
 
 private fun List<Extension>.findStringValue(url: String): String? =
   firstOrNull { it.url == url }?.value?.asString()?.value?.value
+
+/**
+ * Parses [rawDefinition] when its canonical is [canonical], else returns null. A definition for
+ * another canonical belongs to another resource, or to none (e.g. a DataElement), so it is not
+ * parsed and cannot fail the extraction.
+ */
+internal fun parseDefinitionPathFor(rawDefinition: String, canonical: String): DefinitionPath? =
+  rawDefinition
+    .takeIf { canonicalMatches(it.substringBefore('#'), canonical) }
+    ?.let(::parseDefinitionPath)
 
 /**
  * Parses a `Questionnaire.item.definition` or `definitionExtractValue.definition` value.

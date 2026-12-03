@@ -121,6 +121,23 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun ignoresDefinitionExtractValueForAnotherCanonical() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              extensions =
+                definitionExtractValue("https://ohs.dev/fhir/StructureDefinition/Other", "'x'")
+            )
+          ),
+          responseJson(responseGroup("patient", answered("family", string("Doe")))),
+        )
+        .singleResource<Patient>()
+
+    assertEquals(listOf("Doe"), patient.name.families)
+  }
+
+  @Test
   fun acceptsVersionedResponseCanonicalForQuestionnaireOfThatVersion() {
     assertEquals(1, extractFamilyName(questionnaireVersion = "1.0", "$QUESTIONNAIRE_URL|1.0").size)
   }

@@ -84,6 +84,7 @@ private fun fhirTypeName(value: Any): String =
  * Encodes [value] for an element whose serial descriptor is [target], converting it when its type
  * differs:
  * - a Coding into a CodeableConcept wraps it, and into a primitive (e.g. a `code`) keeps its code;
+ * - a string into a CodeableConcept becomes its `text`, e.g. a free-text open-choice answer;
  * - a string into a Reference becomes its `reference`, and a Reference into a primitive keeps it;
  * - a Quantity into a decimal keeps its value.
  *
@@ -95,6 +96,9 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
   }
   // Answers arrive as FHIR `string` elements, expression results as Kotlin strings.
   val string = (value as? FhirString)?.value ?: value as? String
+  if (target.serialName == "CodeableConcept" && string != null) {
+    return buildJsonObject { put("text", JsonPrimitive(string)) }
+  }
   if (target.serialName == "Reference" && string != null) {
     return buildJsonObject { put("reference", JsonPrimitive(string)) }
   }

@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.tree.fhirField
 
 /**
  * Writes extracted answer/fixed/calculated values into the StructureDefinition path named by
@@ -46,6 +47,26 @@ internal fun writeValuesToDefinitionPath(
       listOf(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))
     }
   parent.write(field, values)
+}
+
+/**
+ * True when [fullPath] below [anchor] ends in a single-value element under a list element, e.g.
+ * `Patient.identifier.value`. SDC repeats the last list element on the path for each answer of a
+ * repeating item, rather than putting several answers into one single-value element.
+ */
+internal fun repeatsListElementPerValue(
+  anchor: AnchorContext,
+  fullPath: List<String>,
+  sample: Any,
+): Boolean {
+  var descriptor = anchor.node.descriptor
+  var crossesList = false
+  for (segment in fullPath.drop(anchor.path.size).dropLast(1)) {
+    val field = descriptor.fhirField(segment)
+    crossesList = crossesList || field.isList
+    descriptor = field.valueDescriptor
+  }
+  return crossesList && !descriptor.fhirField(fullPath.last(), sample).isList
 }
 
 /**
