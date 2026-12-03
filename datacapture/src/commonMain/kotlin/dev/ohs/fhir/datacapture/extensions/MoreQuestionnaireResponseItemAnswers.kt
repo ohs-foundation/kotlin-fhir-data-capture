@@ -15,8 +15,15 @@
  */
 package dev.ohs.fhir.datacapture.extensions
 
+import dev.ohs.fhir.model.r4.Date
+import dev.ohs.fhir.model.r4.DateTime
+import dev.ohs.fhir.model.r4.Decimal
 import dev.ohs.fhir.model.r4.Element
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
+import dev.ohs.fhir.model.r4.Time
+import dev.ohs.fhir.model.r4.Uri
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.format
 
 val QuestionnaireResponse.Item.Answer.elementValue: Element?
   get() =
@@ -35,4 +42,19 @@ val QuestionnaireResponse.Item.Answer.elementValue: Element?
         is QuestionnaireResponse.Item.Answer.Value.Time -> it.value
         is QuestionnaireResponse.Item.Answer.Value.Uri -> it.value
       }
+    }
+
+/** The answer's value as a string if it is of a primitive type, otherwise null. */
+internal val QuestionnaireResponse.Item.Answer.primitiveValueAsString: String?
+  get() =
+    when (val element = elementValue) {
+      is FhirR4String -> element.value
+      is FhirR4Boolean -> element.value?.toString()
+      is FhirR4Integer -> element.value?.toString()
+      is Decimal -> element.value?.toString()
+      is Date -> element.value?.toString()
+      is DateTime -> element.value?.toString()
+      is Time -> element.value?.format(LocalTime.Formats.ISO)
+      is Uri -> element.value
+      else -> null
     }
