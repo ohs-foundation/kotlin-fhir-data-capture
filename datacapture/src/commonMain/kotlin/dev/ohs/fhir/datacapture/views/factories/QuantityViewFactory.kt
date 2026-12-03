@@ -101,7 +101,12 @@ internal object QuantityViewFactory : QuestionnaireItemViewFactory {
       remember(questionnaireViewItem, textInputDebounce) {
         EditTextFieldState(
           initialInputText = text,
-          handleTextInputChange = { quantity = UiQuantity(it, quantity.unitDropDown) },
+          handleTextInputChange = {
+            val typedQuantity = UiQuantity(it, quantity.unitDropDown)
+            quantity = typedQuantity
+            // Handled here as well as in the effect above, so that the caller can wait for it.
+            handleInput(questionnaireViewItem, typedQuantity)
+          },
           coroutineScope = coroutineScope,
           debounce = textInputDebounce,
           hint = questionnaireViewItem.enabledDisplayItems.localizedFlyoverAnnotatedString,

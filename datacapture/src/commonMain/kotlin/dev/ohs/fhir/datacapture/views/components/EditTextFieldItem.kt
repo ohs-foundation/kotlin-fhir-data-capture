@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,12 @@ internal const val UNIT_TEXT_TEST_TAG = "unit_text_view"
 
 @Composable
 internal fun EditTextFieldItem(modifier: Modifier, textFieldState: EditTextFieldState) {
+  val pendingTextInputs = LocalPendingTextInputs.current
+  DisposableEffect(textFieldState, pendingTextInputs) {
+    val handlePendingText: suspend () -> Unit = { textFieldState.handlePendingInputText() }
+    pendingTextInputs?.add(handlePendingText)
+    onDispose { pendingTextInputs?.remove(handlePendingText) }
+  }
   OutlinedEditTextFieldItem(
     modifier = modifier,
     inputText = textFieldState.inputText,
@@ -180,16 +187,29 @@ internal data class EditTextFieldState(
   var inputText by mutableStateOf(initialInputText)
     private set
 
+  private var handledInputText = initialInputText
+
   init {
     coroutineScope.launch {
       snapshotFlow { inputText }
         .drop(1) // Drops the initial value emitted by snapshotFlow
         .debounce(debounce)
-        .collectLatest { handleTextInputChange(it) }
+        .collectLatest { handle(it) }
     }
   }
 
   fun onInputTextChange(text: String) {
     inputText = text
+  }
+
+  /** Handles the input text now if the debounce is still holding it back. */
+  suspend fun handlePendingInputText() {
+    coroutineScope.launch { handle(inputText) }.join()
+  }
+
+  private suspend fun handle(text: String) {
+    if (text == handledInputText) return
+    handledInputText = text
+    handleTextInputChange(text)
   }
 }
