@@ -18,6 +18,7 @@ package dev.ohs.fhir.datacapture.extraction.template
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.findContainedBundle
 import dev.ohs.fhir.datacapture.extensions.findContainedResource
+import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
@@ -30,7 +31,6 @@ import dev.ohs.fhir.model.r4.Resource
 import dev.ohs.fhir.model.r4.String as FhirString
 import dev.ohs.fhir.model.r4.Uri
 import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -141,9 +141,8 @@ object TemplateExtractionEngine {
    *
    * Each matched item is normalized into one or more extraction contexts to support repeated groups
    * and repeating questions, item-level templates are evaluated for each logical occurrence, and
-   * any allocated `%variables` are carried forward to descendants. If multiple response items are
-   * found for a non-repeating Questionnaire item, extraction uses the first logical occurrence for
-   * direct extraction.
+   * any allocated `%variables` are carried forward to descendants. Every matching response item is
+   * extracted, including several for a non-repeating Questionnaire item.
    */
   private fun traverseQuestionnaireItems(
     questionnaire: Questionnaire,
@@ -360,18 +359,11 @@ object TemplateExtractionEngine {
   }
 
   private fun evaluateExpression(expression: String, scope: TemplateEvaluationScope): List<Any> =
-    FhirPathService.evaluate(
-      expression = expression,
-      resource = scope.fhirPathEvaluationContext(),
-      variables = scope.fhirPathVariables(),
-    )
+    scope.evaluateFhirPath(expression)
 
   @OptIn(ExperimentalUuidApi::class)
   private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =
     variableNames.associateWith { generateAllocatedFullUrl() }
-
-  @OptIn(ExperimentalUuidApi::class)
-  private fun generateAllocatedFullUrl(): String = "urn:uuid:${Uuid.random()}"
 }
 
 /** Returns `true` when this questionnaire item subtree declares template extraction anywhere. */

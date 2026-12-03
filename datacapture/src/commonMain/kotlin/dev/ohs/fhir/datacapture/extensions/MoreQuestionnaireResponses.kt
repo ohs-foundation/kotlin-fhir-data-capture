@@ -215,3 +215,17 @@ internal val QuestionnaireResponse.launchTimestamp: DateTime?
     val extension = this.extension.firstOrNull { it.url == EXTENSION_LAST_LAUNCHED_TIMESTAMP }
     return extension?.value?.asDateTime()?.value
   }
+
+/**
+ * Splits this response item into one copy per answer, each holding only that answer and the items
+ * nested under it. SDC extraction handles a repeating question once per answer.
+ */
+internal fun QuestionnaireResponse.Item.splitByAnswer(): List<QuestionnaireResponse.Item> =
+  answer.map { answer ->
+    toBuilder()
+      .apply {
+        this.answer = mutableListOf(answer.toBuilder())
+        item = answer.item.map { it.toBuilder() }.toMutableList()
+      }
+      .build()
+  }

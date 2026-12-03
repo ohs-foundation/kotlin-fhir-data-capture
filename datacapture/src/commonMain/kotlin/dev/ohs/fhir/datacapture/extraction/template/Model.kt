@@ -15,8 +15,11 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
+import dev.ohs.fhir.datacapture.extensions.splitByAnswer
+import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
+import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlinx.serialization.json.JsonArray
@@ -101,13 +104,25 @@ internal fun TemplateEvaluationScope.fhirPathEvaluationContext(): Any =
 
 /** Builds the FHIRPath variable map exposed to template extraction expressions. */
 internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = buildMap {
-  val baseContext = fhirPathEvaluationContext()
   putAll(variables)
-  put("resource", questionnaireResponse)
-  put("context", baseContext)
+  put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
   put("questionnaire", questionnaire)
   questionnaireItem?.let { put("qItem", it) }
 }
+
+/**
+ * Evaluates a template FHIRPath [expression] in this scope.
+ *
+ * The expression is evaluated against [fhirPathEvaluationContext], which is also what `%context`
+ * resolves to. The FHIRPath engine binds `%resource` to the evaluation root, so it is rewritten to
+ * a variable holding the QuestionnaireResponse.
+ */
+internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<Any> =
+  FhirPathService.evaluate(
+    expression = expression.replaceResourceEnvironmentVariable(),
+    resource = fhirPathEvaluationContext(),
+    variables = fhirPathVariables(),
+  )
 
 /** A single logical occurrence of a questionnaire item for extraction purposes. */
 internal data class ItemExtractionContext(
@@ -116,40 +131,34 @@ internal data class ItemExtractionContext(
 )
 
 /**
- * Normalizes a questionnaire item into the logical extraction units defined by SDC.
+ * Normalizes a questionnaire item into the logical extraction units defined by SDC, one per
+ * matching response item in the standard QuestionnaireResponse shape.
  *
- * Repeating groups produce one context per repeated group instance, while repeating non-group
- * questions produce one synthetic context per answer so item-level templates behave like "extract
- * once per answer" instead of "extract once per response item".
+ * Each group response item (a repetition of a repeating group) is one context with its child items.
+ * A repeating question gives one synthetic context per answer, so item-level templates "extract
+ * once per answer". Other questions keep their child items under their answers, as R4 nests them.
  */
 internal fun Questionnaire.Item.toExtractionContexts(
   matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemExtractionContext> {
-  if (matchingResponseItems.isEmpty()) return emptyList()
+): List<ItemExtractionContext> =
+  matchingResponseItems.flatMap { responseItem ->
+    when {
+      type.value == Questionnaire.QuestionnaireItemType.Group ->
+        listOf(
+          ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
+        )
 
-  if (isRepeatedGroup) {
-    return matchingResponseItems.map { responseItem ->
-      ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
+      repeats?.value == true ->
+        responseItem.splitByAnswer().map { answerItem ->
+          ItemExtractionContext(baseContext = answerItem, childResponseItems = answerItem.item)
+        }
+
+      else ->
+        listOf(
+          ItemExtractionContext(
+            baseContext = responseItem,
+            childResponseItems = responseItem.answer.flatMap { it.item },
+          )
+        )
     }
   }
-
-  val responseItem = matchingResponseItems.first()
-  if (repeats?.value == true) {
-    return responseItem.answer.map { responseAnswer ->
-      val syntheticItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            answer = mutableListOf(responseAnswer.toBuilder())
-            item = responseAnswer.item.map { child -> child.toBuilder() }.toMutableList()
-          }
-          .build()
-
-      ItemExtractionContext(baseContext = syntheticItem, childResponseItems = responseAnswer.item)
-    }
-  }
-
-  return listOf(
-    ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-  )
-}
