@@ -70,14 +70,19 @@ class DefinitionExtractionValueTest {
           questionnaireJson(
             patientGroup(
               extensions =
-                """
-                ${fixed("Patient.maritalStatus", "\"valueCodeableConcept\": { \"coding\": [ { \"code\": \"M\" } ] }")},
-                ${fixed("Patient.identifier.system", "\"valueUri\": \"https://ohs.dev/mrn\"")}
-                """,
+                fixed(
+                  "Patient.maritalStatus",
+                  "\"valueCodeableConcept\": { \"coding\": [ { \"code\": \"M\" } ] }",
+                ),
               items =
                 """
                 ${question("marital-text", definition = core("Patient.maritalStatus.text"))},
-                ${question("mrn", definition = core("Patient.identifier.value"))}
+                ${question(
+              "mrn",
+              definition = core("Patient.identifier.value"),
+              // SDC: a value on the item itself goes into the item's own Identifier.
+              extensions = fixed("Patient.identifier.system", "\"valueUri\": \"https://ohs.dev/mrn\""),
+            )}
                 """,
             )
           ),
@@ -96,6 +101,43 @@ class DefinitionExtractionValueTest {
     val identifier = patient.identifier.single()
     assertEquals("https://ohs.dev/mrn", identifier.system?.value)
     assertEquals("12345", identifier.value?.value)
+  }
+
+  @Test
+  fun mergesFixedValueForGroupElementIntoEachRepetition() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                group(
+                  "mrn",
+                  definition = core("Patient.identifier"),
+                  repeats = true,
+                  extensions =
+                    fixed(
+                      "Patient.identifier",
+                      "\"valueIdentifier\": { \"system\": \"https://ohs.dev/mrn\" }",
+                    ),
+                  items = question("value", definition = core("Patient.identifier.value")),
+                )
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              responseGroup("mrn", answered("value", string("123"))),
+              responseGroup("mrn", answered("value", string("456"))),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // SDC: a `definitionExtractValue` on an item with a definition applies to that item's element.
+    assertEquals(
+      listOf("https://ohs.dev/mrn" to "123", "https://ohs.dev/mrn" to "456"),
+      patient.identifier.map { it.system?.value to it.value?.value },
+    )
   }
 
   @Test
@@ -162,6 +204,36 @@ class DefinitionExtractionValueTest {
         val quantity = it.`value`?.asQuantity()?.value
         quantity?.value?.value?.toString() to quantity?.unit?.value
       },
+    )
+  }
+
+  @Test
+  fun writesDateToDateTimeVariantOfChoiceWithoutDateVariant() {
+    val observations =
+      extract(
+          questionnaireJson(
+            """
+            ${observationGroup("answer", question("answer-date", "date", core("Observation.effective[x]")))},
+            ${observationGroup(
+            "expression",
+            question("expression-date", "boolean"),
+            extensions = definitionExtractValue(core("Observation.effective[x]"), "@2024-06-02"),
+          )}
+            """
+          ),
+          responseJson(
+            """
+            ${responseGroup("answer", answered("answer-date", "\"valueDate\": \"2024-05-01\""))},
+            ${responseGroup("expression", answered("expression-date", "\"valueBoolean\": true"))}
+            """
+          ),
+        )
+        .resources<Observation>()
+
+    // R4 Observation.effective[x] has dateTime but no date variant.
+    assertEquals(
+      listOf("2024-05-01", "2024-06-02"),
+      observations.map { it.effective?.asDateTime()?.value?.value?.toString() },
     )
   }
 

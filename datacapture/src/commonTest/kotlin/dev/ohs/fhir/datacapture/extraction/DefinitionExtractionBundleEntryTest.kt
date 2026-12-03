@@ -15,10 +15,10 @@
  */
 package dev.ohs.fhir.datacapture.extraction
 
-import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Condition
 import dev.ohs.fhir.model.r4.Observation
 import dev.ohs.fhir.model.r4.Patient
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -246,6 +246,44 @@ class DefinitionExtractionBundleEntryTest {
     assertEquals(conditionFullUrls, observations.map { it.focus.single().reference?.value })
   }
 
+  // fhir-path 1.0.0-beta06 binds a list variable as one item; kotlin-fhirpath #136 (after beta06)
+  // spreads it into a collection. Enable with fhir-path 1.0.0-beta07.
+  @Ignore
+  @Test
+  fun exposesEveryAnswersAllocatedIdToRepeatingQuestionsOwnExpressions() {
+    val bundle =
+      extract(
+        questionnaireJson(
+          observationGroup(
+            "visit",
+            question(
+              "condition",
+              repeats = true,
+              definition = core("Condition.code.text"),
+              extensions =
+                """
+                ${extractAllocateId("cId")},
+                ${definitionExtract(CORE_CONDITION, "fullUrl" to "%cId")},
+                ${definitionExtractValue(core("Condition.subject.reference"), "'Patient/p1'")},
+                ${definitionExtractValue(core("Observation.derivedFrom"), "%cId")}
+                """,
+            ),
+          )
+        ),
+        responseJson(
+          responseGroup("visit", answered("condition", string("Asthma"), string("Diabetes")))
+        ),
+      )
+
+    // The item's expressions are evaluated once for all answers, so `%cId` holds each answer's id.
+    val conditionFullUrls = bundle.entriesOf<Condition>().map { it.fullUrlValue }
+    assertEquals(2, conditionFullUrls.toSet().size)
+    assertEquals(
+      conditionFullUrls,
+      bundle.resources<Observation>().single().derivedFrom.map { it.reference?.value },
+    )
+  }
+
   @Test
   fun usesPutWithResourceIdWhenIdIsPopulatedAndPostOtherwise() {
     val bundle =
@@ -300,7 +338,4 @@ class DefinitionExtractionBundleEntryTest {
     assertEquals("W/1", request?.ifMatch?.value)
     assertEquals("family=Doe", request?.ifNoneExist?.value)
   }
-
-  private inline fun <reified T> Bundle.entriesOf(): List<Bundle.Entry> =
-    entry.filter { it.resource is T }
 }

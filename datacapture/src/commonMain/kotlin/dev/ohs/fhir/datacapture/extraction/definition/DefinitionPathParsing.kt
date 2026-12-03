@@ -22,10 +22,29 @@ import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 
 internal val Questionnaire.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() = extension.parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
+  get() = extension.parseDefinitionExtracts(where = "the Questionnaire root")
 
 internal val Questionnaire.Item.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() = extension.parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
+  get() = extension.parseDefinitionExtracts(where = "item '${linkId.value.orEmpty()}'")
+
+/**
+ * Parses the `definitionExtract` extensions of one item or the root.
+ *
+ * @throws InvalidExtractionInputException if two are for the same canonical. SDC says the
+ *   definition SHALL be unique in the scope it is introduced in; two on one item have no sensible
+ *   result. A nested item may still extract the same canonical: its resource is separate and well
+ *   defined, so this is more lenient than the spec.
+ */
+private fun List<Extension>.parseDefinitionExtracts(where: String): List<DefinitionExtractConfig> {
+  val configs = parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
+  val duplicates = configs.groupBy { it.definition.canonicalUrl }.filterValues { it.size > 1 }.keys
+  if (duplicates.isNotEmpty()) {
+    throw InvalidExtractionInputException(
+      "$where has several definitionExtract extensions for ${duplicates.joinToString()}."
+    )
+  }
+  return configs
+}
 
 internal val List<Extension>.definitionExtractValueDefinitions: List<DefinitionExtractValueConfig>
   get() = parseDirectives(EXTENSION_DEFINITION_EXTRACT_VALUE_URL, ::parseDefinitionExtractValue)

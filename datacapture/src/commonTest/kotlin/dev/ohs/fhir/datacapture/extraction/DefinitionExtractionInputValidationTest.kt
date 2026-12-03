@@ -72,6 +72,55 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun failsWhenItemHasTwoDefinitionExtractsForTheSameCanonical() {
+    // SDC: a definitionExtract definition SHALL be unique in the scope it is introduced in.
+    assertFailsWith<DataExtractionException> {
+      extract(
+        questionnaireJson(patientGroup(extensions = definitionExtract(CORE_PATIENT))),
+        responseJson(responseGroup("patient", answered("family", string("Doe")))),
+      )
+    }
+  }
+
+  @Test
+  fun failsWhenRootHasTwoDefinitionExtractsForTheSameCanonical() {
+    assertFailsWith<DataExtractionException> {
+      extract(
+        questionnaireJson(
+          familyQuestion(),
+          extensions =
+            "${definitionExtract(CORE_PATIENT)}, ${definitionExtract("$CORE_PATIENT|4.0.1")}",
+        ),
+        responseJson(answered("family", string("Doe"))),
+      )
+    }
+  }
+
+  @Test
+  fun ignoresItemDefinitionForAnotherCanonical() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                "${familyQuestion()}, ${question("bp", definition = "https://ohs.dev/fhir/DataElement/bp")}"
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answered("family", string("Doe")),
+              answered("bp", string("120/80")),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // `item.definition` may link to any definition; only those for the scope's canonical are read.
+    assertEquals(listOf("Doe"), patient.name.families)
+  }
+
+  @Test
   fun acceptsVersionedResponseCanonicalForQuestionnaireOfThatVersion() {
     assertEquals(1, extractFamilyName(questionnaireVersion = "1.0", "$QUESTIONNAIRE_URL|1.0").size)
   }

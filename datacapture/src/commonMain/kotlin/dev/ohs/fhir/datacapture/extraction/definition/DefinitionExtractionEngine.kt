@@ -18,7 +18,6 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
-import dev.ohs.fhir.datacapture.extensions.packRepeatedGroups
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -70,17 +69,15 @@ object DefinitionExtractionEngine {
   ): Bundle {
     requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
-    val packedResponse =
-      questionnaireResponse.toBuilder().apply { packRepeatedGroups(questionnaire) }.build()
     val rootPairs =
-      alignQuestionnaireItemsWithResponseItems(questionnaire.item, packedResponse.item)
+      alignQuestionnaireItemsWithResponseItems(questionnaire.item, questionnaireResponse.item)
     val rootAllocateIds =
       questionnaire.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() }
     val inputs = ExtractionInputs(questionnaire, questionnaireResponse, resolveProfileResourceType)
     val rootScope =
       ExpressionScope(
         inputs = inputs,
-        base = packedResponse,
+        base = questionnaireResponse,
         questionnaireItem = null,
         allocateIds = rootAllocateIds,
       )

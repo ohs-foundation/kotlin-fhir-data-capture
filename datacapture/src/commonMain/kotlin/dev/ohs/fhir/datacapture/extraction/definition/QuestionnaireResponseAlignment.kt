@@ -17,7 +17,6 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
-import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -28,8 +27,8 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
  * The definition-based spec expects traversal to follow the Questionnaire structure from the root
  * through each item. Repeating groups are split into one pair per repetition and repeating
  * questions into one instance per answer, so each can establish its own extraction scope,
- * collection/backbone anchor and `extractAllocateId` ids. [responseItems] must have repeated groups
- * packed (see `packRepeatedGroups`).
+ * collection/backbone anchor and `extractAllocateId` ids. [responseItems] are in the standard
+ * QuestionnaireResponse shape, where each repetition of a repeating group is its own item.
  */
 internal fun alignQuestionnaireItemsWithResponseItems(
   questionnaireItems: List<Questionnaire.Item>,
@@ -40,10 +39,11 @@ internal fun alignQuestionnaireItemsWithResponseItems(
     val matchingResponseItems =
       responseItemsByLinkId[questionnaireItem.linkId.value.orEmpty()].orEmpty()
     when {
-      questionnaireItem.isRepeatedGroup ->
-        matchingResponseItems
-          .flatMap { it.splitPackedRepetitions() }
-          .map { repetition -> instancePair(questionnaireItem, repetition, repetition.item) }
+      // Each repetition of a repeating group is already its own response item.
+      questionnaireItem.isGroup() ->
+        matchingResponseItems.map { responseItem ->
+          instancePair(questionnaireItem, responseItem, responseItem.item)
+        }
 
       questionnaireItem.repeats?.value == true ->
         matchingResponseItems.map { responseItem ->
@@ -61,13 +61,7 @@ internal fun alignQuestionnaireItemsWithResponseItems(
 
       else ->
         matchingResponseItems.map { responseItem ->
-          val childResponseItems =
-            if (questionnaireItem.isGroup()) {
-              responseItem.item
-            } else {
-              responseItem.answer.flatMap { it.item }
-            }
-          instancePair(questionnaireItem, responseItem, childResponseItems)
+          instancePair(questionnaireItem, responseItem, responseItem.answer.flatMap { it.item })
         }
     }
   }
@@ -87,17 +81,6 @@ private fun instancePair(
     allocatedIds =
       questionnaireItem.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() },
   )
-
-/** Splits a packed repeated group into one item per repetition, holding that repetition's items. */
-private fun QuestionnaireResponse.Item.splitPackedRepetitions(): List<QuestionnaireResponse.Item> =
-  answer.map { repetition ->
-    toBuilder()
-      .apply {
-        answer = mutableListOf()
-        item = repetition.item.map { it.toBuilder() }.toMutableList()
-      }
-      .build()
-  }
 
 internal fun Questionnaire.Item.isGroup(): Boolean =
   type.value == Questionnaire.QuestionnaireItemType.Group

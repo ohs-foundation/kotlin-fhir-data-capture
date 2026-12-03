@@ -20,6 +20,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
+private const val GIVEN_ACROSS_REPETITIONS =
+  "item.where(linkId = 'names').item.where(linkId = 'given').answer.value"
+
 /** How `definitionExtractValue` FHIRPath expressions are evaluated. */
 class DefinitionExtractionExpressionTest {
   @Test
@@ -40,6 +43,41 @@ class DefinitionExtractionExpressionTest {
     // Relative paths resolve against the item, while `%resource` is the QuestionnaireResponse.
     assertEquals(listOf("Doe"), patient.name.families)
     assertEquals(listOf("qr-1"), patient.identifier.map { it.value?.value })
+  }
+
+  @Test
+  fun evaluatesRootExpressionsAgainstStandardResponseShape() {
+    val patient =
+      extract(
+          questionnaireJson(
+            items = repeatingGivenGroup(),
+            extensions =
+              "${definitionExtract(CORE_PATIENT)}, ${definitionExtractValue(core("Patient.name.given"), GIVEN_ACROSS_REPETITIONS)}",
+          ),
+          responseJson(givenRepetitions()),
+        )
+        .singleResource<Patient>()
+
+    // Each repetition of the repeating group is its own response item.
+    assertEquals(listOf("Ann", "Bea"), patient.name.single().given.map { it.value })
+  }
+
+  @Test
+  fun evaluatesGroupExpressionsAgainstStandardResponseShape() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items = repeatingGivenGroup(),
+              extensions =
+                definitionExtractValue(core("Patient.name.given"), GIVEN_ACROSS_REPETITIONS),
+            )
+          ),
+          responseJson(responseGroup("patient", givenRepetitions())),
+        )
+        .singleResource<Patient>()
+
+    assertEquals(listOf("Ann", "Bea"), patient.name.single().given.map { it.value })
   }
 
   @Test
@@ -84,6 +122,14 @@ class DefinitionExtractionExpressionTest {
 
     assertNull(patient.gender)
   }
+
+  /** A repeating `names` group, without definitions, holding a `given` question. */
+  private fun repeatingGivenGroup(): String =
+    group("names", repeats = true, items = question("given"))
+
+  /** Two repetitions of the `names` group, answering `given` with "Ann" and "Bea". */
+  private fun givenRepetitions(): String =
+    listOf("Ann", "Bea").joinToString { responseGroup("names", answered("given", string(it))) }
 
   /**
    * Extracts a Patient from a `patient` group with [extensions] whose `family` item (without a

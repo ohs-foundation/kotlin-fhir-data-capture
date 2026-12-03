@@ -84,8 +84,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
   }
 
   val allocateIds = inheritedAllocateIds + pair.allocatedIds
-  val definitionPath =
-    pair.definitionPath?.takeIf { canonicalMatches(it.canonical, resource.canonical) }
+  val definitionPath = pair.definitionPathFor(resource.canonical)
   val directAnchor =
     definitionPath?.let { path ->
       val anchorPath = computeItemAnchorPath(pair.questionnaireItem, path.pathSegments)
@@ -96,11 +95,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
       if (anchorPath == baseAnchor.path) {
         baseAnchor
       } else {
-        ensureDefinitionPathAnchor(
-          parentAnchor = baseAnchor,
-          anchorPath = anchorPath,
-          appendFinalListElement = pair.questionnaireItem.isGroup(),
-        )
+        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = anchorPath)
       }
     }
 
@@ -119,7 +114,14 @@ internal fun applyQuestionnairePairToDefinitionScope(
   applyDefinitionExtractValueDirectives(
     directives = pair.definitionExtractValues,
     resource = resource,
-    scope = ExpressionScope(inputs, pair.responseItem, pair.questionnaireItem, allocateIds),
+    scope =
+      ExpressionScope(
+        inputs,
+        pair.responseItem,
+        pair.questionnaireItem,
+        allocateIds,
+        pair.answerAllocatedIds,
+      ),
     parentAnchor = parentAnchor,
     directAnchor = directAnchor,
   )

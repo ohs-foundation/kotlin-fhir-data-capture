@@ -133,7 +133,8 @@ private fun buildRequestJson(
  * The SDC guide says extraction errors should be logged and processing should continue as though
  * the failed query or directive produced no data. This helper keeps that behavior localized to one
  * resource scope instead of failing the whole extraction transaction. An
- * [InvalidExtractionInputException] still fails the whole extraction.
+ * [InvalidExtractionInputException] still fails the whole extraction, and an [Error] (e.g.
+ * OutOfMemoryError) is not caught.
  */
 internal inline fun materializeValidEntryOrNull(
   scopeDescription: String,
@@ -143,10 +144,10 @@ internal inline fun materializeValidEntryOrNull(
     json.decodeFromJsonElement(Bundle.Entry.serializer(), block())
   } catch (exception: InvalidExtractionInputException) {
     throw exception
-  } catch (throwable: Throwable) {
+  } catch (exception: Exception) {
     Logger.w(
       "Skipping definition-based extraction for $scopeDescription because it could not be fully materialized.",
-      throwable,
+      exception,
     )
     null
   }

@@ -79,6 +79,8 @@ internal class ExpressionScope(
   val base: Any,
   val questionnaireItem: Questionnaire.Item?,
   val allocateIds: Map<String, String>,
+  /** `extractAllocateId` variables that hold several ids, e.g. one per answer. */
+  val allocatedIdLists: Map<String, List<String>> = emptyMap(),
 ) {
   fun evaluate(expression: String): List<Any> =
     FhirPathService.evaluate(
@@ -90,6 +92,7 @@ internal class ExpressionScope(
           put("questionnaire", inputs.questionnaire)
           questionnaireItem?.let { put("qItem", it) }
           putAll(allocateIds)
+          putAll(allocatedIdLists)
         },
     )
 

@@ -106,6 +106,17 @@ internal class QuestionnaireItemResponsePair(
    */
   val allocatedIds: Map<String, String>,
 ) {
+  /**
+   * For a repeating question, each `extractAllocateId` variable with every answer's id. The item's
+   * own expressions are evaluated once for all answers, so they see all the ids.
+   */
+  val answerAllocatedIds: Map<String, List<String>>
+    get() =
+      answerInstances
+        .flatMap { it.allocatedIds.keys }
+        .distinct()
+        .associateWith { name -> answerInstances.mapNotNull { it.allocatedIds[name] } }
+
   /** The instances that start scopes and own child items: [answerInstances], or this pair. */
   val scopeInstances: List<QuestionnaireItemResponsePair>
     get() = answerInstances.ifEmpty { listOf(this) }
@@ -118,9 +129,16 @@ internal class QuestionnaireItemResponsePair(
     questionnaireItem.extension.definitionExtractValueDefinitions
   }
 
-  val definitionPath: DefinitionPath? by lazy {
-    questionnaireItem.definition?.value?.let(::parseDefinitionPath)
-  }
+  /**
+   * The item's `definition` parsed, when it is for [canonical]; null otherwise. `item.definition`
+   * may link to any definition, e.g. a DataElement, so a definition for another canonical is not
+   * parsed.
+   */
+  fun definitionPathFor(canonical: String): DefinitionPath? =
+    questionnaireItem.definition
+      ?.value
+      ?.takeIf { canonicalMatches(it.substringBefore('#'), canonical) }
+      ?.let(::parseDefinitionPath)
 
   /** True when this item, or an item below it, has an answer value. */
   val hasContent: Boolean by lazy {

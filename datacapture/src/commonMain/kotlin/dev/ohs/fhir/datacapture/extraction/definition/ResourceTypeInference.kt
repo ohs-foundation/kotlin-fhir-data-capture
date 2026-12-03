@@ -39,7 +39,7 @@ internal fun inferResourceType(
 
   val hintedResourceTypes =
     (rootDirectives.asSequence().map { it.definition } +
-        scopePairs.asSequence().flatMap { it.resourceTypeHintsRecursively() })
+        scopePairs.asSequence().flatMap { it.resourceTypeHintsRecursively(definitionCanonical) })
       .filter { definitionPath -> canonicalMatches(definitionPath.canonical, definitionCanonical) }
       .map(DefinitionPath::resourceType)
       .distinct()
@@ -68,14 +68,15 @@ internal fun inferResourceType(
   )
 }
 
-private fun QuestionnaireItemResponsePair.resourceTypeHintsRecursively(): Sequence<DefinitionPath> =
-  sequence {
-    definitionPath?.let { yield(it) }
-    yieldAll(definitionExtractValues.map { it.definition })
-    scopeInstances.forEach { instance ->
-      instance.children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively()) }
-    }
+private fun QuestionnaireItemResponsePair.resourceTypeHintsRecursively(
+  canonical: String
+): Sequence<DefinitionPath> = sequence {
+  definitionPathFor(canonical)?.let { yield(it) }
+  yieldAll(definitionExtractValues.map { it.definition })
+  scopeInstances.forEach { instance ->
+    instance.children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively(canonical)) }
   }
+}
 
 internal fun resourceDescriptor(resourceType: String): SerialDescriptor =
   DefinitionExtractResourceRegistry.descriptorFor(resourceType)

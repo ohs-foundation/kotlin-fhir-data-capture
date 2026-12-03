@@ -65,6 +65,150 @@ class DefinitionExtractionScopeTest {
   }
 
   @Test
+  fun createsListElementPerItemAndValueOutsideGroupMappedToThatElement() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              extensions =
+                fixedDefinitionExtractValue(
+                  core("Patient.identifier.system"),
+                  "\"valueUri\": \"https://ohs.dev/mrn\"",
+                ),
+              items =
+                """
+                ${question("mrn", definition = core("Patient.identifier.value"))},
+                ${question("nid", definition = core("Patient.identifier.value"))}
+                """,
+            )
+          ),
+          responseJson(
+            responseGroup("patient", answered("mrn", string("123")), answered("nid", string("456")))
+          ),
+        )
+        .singleResource<Patient>()
+
+    // SDC mapping table: each item or value under the resource creates its own Identifier; only a
+    // group mapped to `Patient.identifier` collects values into one.
+    assertEquals(
+      listOf("https://ohs.dev/mrn" to null, null to "123", null to "456"),
+      patient.identifier.map { it.system?.value to it.value?.value },
+    )
+  }
+
+  @Test
+  fun writesChildOfQuestionIntoTheQuestionsListElement() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                question(
+                  "mrn",
+                  definition = core("Patient.identifier.value"),
+                  items = question("mrn-type", definition = core("Patient.identifier.type.text")),
+                )
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answeredWithItems("mrn", string("123"), answered("mrn-type", string("MRN"))),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // SDC mapping table: the child's type goes into the Identifier that holds the parent's value.
+    assertEquals(
+      listOf("123" to "MRN"),
+      patient.identifier.map { it.value?.value to it.type?.text?.value },
+    )
+  }
+
+  @Test
+  fun createsListElementPerItemInEachRepetitionOfGroupWithoutDefinition() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                group(
+                  "names",
+                  repeats = true,
+                  items =
+                    "${familyQuestion()}, ${question("given", definition = core("Patient.name.given"))}",
+                )
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              responseGroup(
+                "names",
+                answered("family", string("Smith")),
+                answered("given", string("John")),
+              ),
+              responseGroup(
+                "names",
+                answered("family", string("Doe")),
+                answered("given", string("Jane")),
+              ),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    // Without a group mapped to `Patient.name`, no answers share a HumanName, and none is lost.
+    assertEquals(
+      listOf(
+        "Smith" to emptyList(),
+        null to listOf("John"),
+        "Doe" to emptyList(),
+        null to listOf("Jane"),
+      ),
+      patient.name.map { name -> name.family?.value to name.given.map { it.value } },
+    )
+  }
+
+  @Test
+  fun extractsEachInstanceOfRepeatedGroupNestedUnderAnswer() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                question(
+                  "hasAliases",
+                  type = "boolean",
+                  items =
+                    group(
+                      "alias",
+                      definition = core("Patient.name"),
+                      repeats = true,
+                      items = question("text", definition = core("Patient.name.text")),
+                    ),
+                )
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              answeredWithItems(
+                "hasAliases",
+                "\"valueBoolean\": true",
+                responseGroup("alias", answered("text", string("Ann"))),
+                responseGroup("alias", answered("text", string("Bea"))),
+              ),
+            )
+          ),
+        )
+        .singleResource<Patient>()
+
+    assertEquals(listOf("Ann", "Bea"), patient.name.map { it.text?.value })
+  }
+
+  @Test
   fun doesNotWriteNestedSameCanonicalScopeIntoParentResource() {
     val bundle =
       extract(
@@ -98,6 +242,24 @@ class DefinitionExtractionScopeTest {
       listOf(listOf("Mother"), listOf("ChildA"), listOf("ChildB")),
       bundle.resources<Patient>().map { it.name.families },
     )
+  }
+
+  @Test
+  fun rootDefinitionExtractWithoutAnswersStillProducesResource() {
+    val patient =
+      extract(
+          questionnaireJson(
+            familyQuestion(),
+            extensions =
+              "${definitionExtract(CORE_PATIENT)}, ${fixedDefinitionExtractValue(core("Patient.active"), "\"valueBoolean\": true")}",
+          ),
+          responseJson("""{ "linkId": "family" }"""),
+        )
+        .singleResource<Patient>()
+
+    // SDC: a root resource is always extracted, and root values always apply.
+    assertEquals(true, patient.active?.value)
+    assertTrue(patient.name.isEmpty())
   }
 
   @Test

@@ -54,7 +54,15 @@ internal fun writeValuesToDefinitionPath(
   rawValues: List<Any>,
   failOnMultipleValuesForSingularElement: Boolean = false,
 ) {
-  if (fullPath.size <= anchor.path.size) {
+  if (fullPath == anchor.path) {
+    // The anchor's own element, e.g. a fixed Identifier on a group mapped to `Patient.identifier`.
+    val value = singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement)
+    val encoded =
+      encodeValueForField(value, anchor.descriptor).toMutableJsonValue(anchor.descriptor)
+    require(encoded is MutableJsonObject) {
+      "Cannot write ${value::class.simpleName} into element '${fullPath.joinToString(".")}'."
+    }
+    anchor.node.values.putAll(encoded.values)
     return
   }
   val parent = ensureDefinitionPathAnchor(anchor, fullPath.dropLast(1))
@@ -74,29 +82,37 @@ internal fun writeValuesToDefinitionPath(
     return
   }
 
-  // Cardinality 0..1/1..1 elements can only hold one value. SDC treats several answers for a
-  // single-value element as an error, so with `failOnMultipleValuesForSingularElement` the whole
-  // extraction fails. Otherwise (several values from a `definitionExtractValue` expression) keep
-  // the first value and warn.
-  if (rawValues.size > 1 && failOnMultipleValuesForSingularElement) {
+  val singularElementValue =
+    singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement)
+  currentNode.values[leafName] =
+    encodeValueForField(singularElementValue, leafFieldInfo.descriptor)
+      .toMutableJsonValue(leafFieldInfo.descriptor)
+}
+
+/**
+ * The one value for the single-value element at [fullPath]. SDC treats several answers for a
+ * single-value element as an error, so with [failOnMultipleValues] the whole extraction fails.
+ * Otherwise (several values from a `definitionExtractValue` expression) the first value is kept
+ * with a warning.
+ */
+private fun singleValue(
+  rawValues: List<Any>,
+  fullPath: List<String>,
+  failOnMultipleValues: Boolean,
+): Any {
+  if (rawValues.size > 1 && failOnMultipleValues) {
     throw InvalidExtractionInputException(
       "Element '${fullPath.joinToString(".")}' holds a single value but received " +
         "${rawValues.size} answers."
     )
   }
-  val singularElementValue =
-    if (rawValues.size > 1) {
-      Logger.w(
-        "Element '$leafName' at path '${fullPath.joinToString(".")}' has cardinality 0..1/1..1 " +
-          "but received ${rawValues.size} answers. Using the first answer and discarding the rest."
-      )
-      rawValues.first()
-    } else {
-      rawValues.single()
-    }
-  currentNode.values[leafName] =
-    encodeValueForField(singularElementValue, leafFieldInfo.descriptor)
-      .toMutableJsonValue(leafFieldInfo.descriptor)
+  if (rawValues.size > 1) {
+    Logger.w(
+      "Element '${fullPath.joinToString(".")}' has cardinality 0..1/1..1 but received " +
+        "${rawValues.size} answers. Using the first answer and discarding the rest."
+    )
+  }
+  return rawValues.first()
 }
 
 /**
@@ -177,10 +193,17 @@ private fun encodeValueForField(rawValue: Any, fieldDescriptor: SerialDescriptor
   return encoded
 }
 
+/**
+ * Creates the elements from [parentAnchor] down to [anchorPath] and returns the last one.
+ *
+ * Each list element on the way is a new element. Per the SDC mapping table, an item or value below
+ * a list element creates its own element (e.g. `Patient.identifier.value` creates an Identifier);
+ * values share one only through a common anchor: a group mapped to that element, or the same item.
+ * A single-value element on the way is reused.
+ */
 internal fun ensureDefinitionPathAnchor(
   parentAnchor: AnchorContext,
   anchorPath: List<String>,
-  appendFinalListElement: Boolean = false,
 ): AnchorContext {
   require(anchorPath.startsWithPath(parentAnchor.path)) {
     "Anchor path '${anchorPath.joinToString(".")}' must extend parent anchor " +
@@ -192,17 +215,8 @@ internal fun ensureDefinitionPathAnchor(
   var currentNode = parentAnchor.node
   var currentDescriptor = parentAnchor.descriptor
 
-  relativePath.forEachIndexed { index, segment ->
-    val fieldInfo = findFieldInfo(currentDescriptor, segment)
-    val isFinalSegment = index == relativePath.lastIndex
-
-    currentNode =
-      ensureObjectChild(
-        currentNode = currentNode,
-        fieldInfo = fieldInfo,
-        appendToList = appendFinalListElement && isFinalSegment,
-      )
-
+  for (segment in relativePath) {
+    currentNode = ensureObjectChild(currentNode, findFieldInfo(currentDescriptor, segment))
     currentDescriptor = currentNode.descriptor
   }
 
@@ -212,15 +226,11 @@ internal fun ensureDefinitionPathAnchor(
 private fun ensureObjectChild(
   currentNode: MutableJsonObject,
   fieldInfo: FieldInfo,
-  appendToList: Boolean = false,
 ): MutableJsonObject {
   if (fieldInfo.isList) {
     val array =
       (currentNode.values[fieldInfo.jsonName] as? MutableJsonArray)
         ?: MutableJsonArray().also { currentNode.values[fieldInfo.jsonName] = it }
-    if (!appendToList && array.values.lastOrNull() is MutableJsonObject) {
-      return array.values.last() as MutableJsonObject
-    }
     val objectValue = MutableJsonObject(fieldInfo.descriptor.getElementDescriptor(0))
     array.values.add(objectValue)
     return objectValue
@@ -335,9 +345,11 @@ private fun resolveFlatChoiceChildName(
 }
 
 /**
- * Picks the choice variant for [rawValue]. A `Coding` falls back to `CodeableConcept` when the
- * choice has no `Coding` variant (e.g. R4 `Observation.value[x]`), so a `choice` answer can be
- * written there; [encodeValueForField] then wraps the Coding.
+ * Picks the choice variant for [rawValue], falling back to a wider type when the choice has no
+ * variant for the value's own type:
+ * - `Coding` to `CodeableConcept` (e.g. R4 `Observation.value[x]`); [encodeValueForField] then
+ *   wraps the Coding.
+ * - `Date` to `DateTime` (e.g. R4 `Observation.effective[x]`); a date is a valid dateTime.
  */
 private fun pickChoiceChildName(
   fieldName: String,
@@ -345,12 +357,14 @@ private fun pickChoiceChildName(
   isSupported: (String) -> Boolean,
 ): String {
   val suffix = choiceTypeSuffix(rawValue)
-  val suffixes = if (rawValue is Coding) listOf(suffix, "CodeableConcept") else listOf(suffix)
+  val suffixes = listOfNotNull(suffix, CHOICE_TYPE_FALLBACKS[suffix])
   return suffixes.map { "$fieldName$it" }.firstOrNull(isSupported)
     ?: throw IllegalArgumentException(
       "Choice field '$fieldName' does not support value type '$suffix'."
     )
 }
+
+private val CHOICE_TYPE_FALLBACKS = mapOf("Coding" to "CodeableConcept", "Date" to "DateTime")
 
 /**
  * The FHIR type name of [rawValue], used as the choice suffix (`value` + `Quantity`). FHIR model

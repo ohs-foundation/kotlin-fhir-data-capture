@@ -202,6 +202,10 @@ private fun extension(name: String, subExtensions: List<String>): String =
 internal fun answered(linkId: String, vararg values: String): String =
   """{ "linkId": "$linkId", "answer": [ ${values.joinToString { "{ $it }" }} ] }"""
 
+/** A response item with one answer [value] holding the nested [items]. */
+internal fun answeredWithItems(linkId: String, value: String, vararg items: String): String =
+  """{ "linkId": "$linkId", "answer": [ { $value, "item": [ ${items.joinToString()} ] } ] }"""
+
 internal fun responseGroup(linkId: String, vararg items: String): String =
   """{ "linkId": "$linkId", "item": [ ${items.joinToString()} ] }"""
 
@@ -213,6 +217,9 @@ private fun List<String>.joinNotBlank(): String = filter { it.isNotBlank() }.joi
 
 internal inline fun <reified T : Resource> Bundle.resources(): List<T> =
   entry.mapNotNull { it.resource as? T }
+
+internal inline fun <reified T : Resource> Bundle.entriesOf(): List<Bundle.Entry> =
+  entry.filter { it.resource is T }
 
 internal inline fun <reified T : Resource> Bundle.singleResource(): T = entry.single().resource as T
 
