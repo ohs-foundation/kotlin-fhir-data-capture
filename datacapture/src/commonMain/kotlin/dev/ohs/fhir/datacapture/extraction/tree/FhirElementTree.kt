@@ -1,0 +1,195 @@
+/*
+ * Copyright 2026 Open Health Stack Foundation
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package dev.ohs.fhir.datacapture.extraction.tree
+
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+
+/**
+ * A field of a [FhirElementNode]: its JSON name (for a choice, the concrete variant such as
+ * `valueQuantity`), its serial descriptor, and whether it holds a list.
+ */
+internal class FhirField(val name: String, val descriptor: SerialDescriptor, val isList: Boolean) {
+  /** The descriptor of one value of this field: the list element's for a list. */
+  val valueDescriptor: SerialDescriptor
+    get() = if (isList) descriptor.getElementDescriptor(0) else descriptor
+}
+
+/** A value in the tree: an element, a list, or a JSON literal (e.g. a primitive). */
+internal sealed interface TreeValue {
+  fun toJsonElement(): JsonElement
+}
+
+/**
+ * A FHIR element being built, e.g. a resource or a HumanName, as a mutable JSON tree checked
+ * against the kotlin-fhir serial descriptors.
+ *
+ * kotlin-fhir models are immutable and Kotlin Multiplatform has no reflection, so elements are
+ * built here by FHIR name and decoded into the model at the end; the model checks required elements
+ * and codes only then.
+ */
+internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
+  private val values = mutableMapOf<String, TreeValue>()
+
+  /**
+   * The field named [name]. A choice element (`value` for `value[x]`) resolves to the variant for
+   * [sample]'s type, see [choiceTypeCandidates].
+   *
+   * @throws IllegalArgumentException if there is no such field, or no variant for [sample]
+   */
+  fun field(name: String, sample: Any? = null): FhirField {
+    val index = descriptor.getElementIndex(name)
+    if (index != CompositeDecoder.UNKNOWN_NAME) {
+      return fieldAt(index)
+    }
+    val isChoice =
+      (0 until descriptor.elementsCount).any { descriptor.getElementName(it).isVariantOf(name) }
+    require(isChoice) { "Field '$name' was not found in ${descriptor.serialName}" }
+    requireNotNull(sample) { "Cannot resolve choice '$name' without a value." }
+    val variantIndex =
+      choiceTypeCandidates(sample)
+        .map { descriptor.getElementIndex(name + it) }
+        .firstOrNull { it != CompositeDecoder.UNKNOWN_NAME }
+        ?: throw IllegalArgumentException(
+          "Choice field '$name' does not support value type '${sample::class.simpleName}'."
+        )
+    return fieldAt(variantIndex)
+  }
+
+  /**
+   * The element in complex [field]: a new element appended for a list, or the existing (else new)
+   * element for a single field.
+   *
+   * @throws IllegalArgumentException if [field] is primitive
+   */
+  fun child(field: FhirField): FhirElementNode {
+    require(field.valueDescriptor.kind == StructureKind.CLASS) {
+      "Cannot descend into primitive field ${field.name}"
+    }
+    if (field.isList) {
+      return FhirElementNode(field.valueDescriptor).also { listFor(field).values.add(it) }
+    }
+    return values[field.name] as? FhirElementNode
+      ?: FhirElementNode(field.descriptor).also { values[field.name] = it }
+  }
+
+  /**
+   * Writes [values] into [field]: appended for a list, replacing the value of a single field, which
+   * takes exactly one value. A complex value stays an element, so later children merge into it.
+   *
+   * @throws IllegalArgumentException if a value cannot be written into [field]
+   */
+  fun write(field: FhirField, values: List<Any>) {
+    val encoded =
+      values.map { encodeForField(it, field.valueDescriptor).toTree(field.valueDescriptor) }
+    if (field.isList) {
+      listFor(field).values.addAll(encoded)
+    } else {
+      this.values[field.name] = encoded.single()
+    }
+  }
+
+  /**
+   * Merges complex [value] into this element, e.g. a fixed Identifier into the Identifier an item
+   * maps to. Its fields replace this element's.
+   *
+   * @throws IllegalArgumentException if [value] is not complex
+   */
+  fun merge(value: Any) {
+    val encoded = encodeForField(value, descriptor).toTree(descriptor)
+    require(encoded is FhirElementNode) {
+      "Cannot merge ${value::class.simpleName} into ${descriptor.serialName}."
+    }
+    values.putAll(encoded.values)
+  }
+
+  /** The JSON values of [field]: each list element, or its single value. */
+  fun valuesOf(field: FhirField): List<JsonElement> =
+    when (val value = values[field.name]) {
+      null -> emptyList()
+      is TreeList -> value.values.map { it.toJsonElement() }
+      else -> listOf(value.toJsonElement())
+    }
+
+  override fun toJsonElement(): JsonElement = toJsonObject()
+
+  /** This element as JSON, with [resourceType] for a resource. */
+  fun toJsonObject(resourceType: String? = null): JsonObject = buildJsonObject {
+    resourceType?.let { put("resourceType", JsonPrimitive(it)) }
+    for ((name, value) in values) {
+      value.toJsonElement().takeIf { it != JsonNull }?.let { put(name, it) }
+    }
+  }
+
+  private fun fieldAt(index: Int): FhirField {
+    val fieldDescriptor = descriptor.getElementDescriptor(index)
+    return FhirField(
+      name = descriptor.getElementName(index),
+      descriptor = fieldDescriptor,
+      isList = fieldDescriptor.kind == StructureKind.LIST,
+    )
+  }
+
+  private fun listFor(field: FhirField): TreeList =
+    values[field.name] as? TreeList ?: TreeList().also { values[field.name] = it }
+
+  private fun String.isVariantOf(name: String) =
+    length > name.length && startsWith(name) && this[name.length].isUpperCase()
+
+  private companion object {
+    /**
+     * Converts JSON for a value of [descriptor] into the tree, keeping complex values as elements.
+     */
+    fun JsonElement.toTree(descriptor: SerialDescriptor): TreeValue =
+      when {
+        this is JsonObject && descriptor.kind == StructureKind.CLASS ->
+          FhirElementNode(descriptor).also { node ->
+            for ((name, child) in this) {
+              val index = descriptor.getElementIndex(name)
+              node.values[name] =
+                if (index == CompositeDecoder.UNKNOWN_NAME) {
+                  TreeLiteral(child)
+                } else {
+                  child.toTree(descriptor.getElementDescriptor(index))
+                }
+            }
+          }
+
+        this is JsonArray && descriptor.kind == StructureKind.LIST ->
+          TreeList(mapTo(mutableListOf()) { it.toTree(descriptor.getElementDescriptor(0)) })
+
+        else -> TreeLiteral(this)
+      }
+  }
+}
+
+private class TreeList(val values: MutableList<TreeValue> = mutableListOf()) : TreeValue {
+  override fun toJsonElement(): JsonElement = buildJsonArray {
+    values.forEach { add(it.toJsonElement()) }
+  }
+}
+
+private class TreeLiteral(val value: JsonElement) : TreeValue {
+  override fun toJsonElement(): JsonElement = value
+}

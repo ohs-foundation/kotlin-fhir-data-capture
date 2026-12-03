@@ -15,7 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.model.r4.Meta
+import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -88,22 +88,17 @@ private fun isSupportedResourceType(resourceType: String): Boolean =
   resourceType in DefinitionExtractResourceRegistry.supportedResourceTypes
 
 internal fun addProfileIfNeeded(
-  resourceNode: MutableJsonObject,
+  resourceNode: FhirElementNode,
   definitionCanonical: String,
   resourceType: String,
 ) {
   if (definitionCanonical.canonicalUrl == "$CORE_STRUCTURE_DEFINITION_BASE$resourceType") {
     return
   }
-  val metaNode =
-    (resourceNode.values["meta"] as? MutableJsonObject)
-      ?: MutableJsonObject(Meta.serializer().descriptor).also { resourceNode.values["meta"] = it }
-  val profiles =
-    (metaNode.values["profile"] as? MutableJsonArray)
-      ?: MutableJsonArray().also { metaNode.values["profile"] = it }
-  val profile = JsonPrimitive(definitionCanonical)
+  val meta = resourceNode.child(resourceNode.field("meta"))
+  val profiles = meta.field("profile")
   // A `definitionExtractValue` may already have written the profile to `meta.profile`.
-  if (profiles.values.none { it.toJsonElement() == profile }) {
-    profiles.values.add(MutableJsonLiteral(profile))
+  if (JsonPrimitive(definitionCanonical) !in meta.valuesOf(profiles)) {
+    meta.write(profiles, listOf(definitionCanonical))
   }
 }

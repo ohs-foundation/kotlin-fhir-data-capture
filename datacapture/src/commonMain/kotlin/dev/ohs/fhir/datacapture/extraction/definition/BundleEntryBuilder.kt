@@ -18,6 +18,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.model.r4.Bundle
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -61,11 +62,11 @@ internal fun extractBundleEntryForDefinitionScope(
       resolveProfileResourceType = inputs.resolveProfileResourceType,
     )
   val rootDescriptor = resourceDescriptor(resourceType)
-  val resourceNode = MutableJsonObject(rootDescriptor)
+  val resourceNode = FhirElementNode(rootDescriptor)
   val resource =
     ScopeResource(
       canonical = definitionExtract.definition,
-      root = AnchorContext(path = emptyList(), node = resourceNode, descriptor = rootDescriptor),
+      root = AnchorContext(path = emptyList(), node = resourceNode),
     )
 
   applyDefinitionExtractValueDirectives(
@@ -90,7 +91,7 @@ internal fun extractBundleEntryForDefinitionScope(
 
   addProfileIfNeeded(resourceNode, definitionExtract.definition, resourceType)
 
-  val resourceId = resourceNode.values["id"]?.toJsonElement()?.asString()
+  val resourceId = resourceNode.valuesOf(resourceNode.field("id")).singleOrNull()?.asString()
   return buildJsonObject {
     put(
       "fullUrl",

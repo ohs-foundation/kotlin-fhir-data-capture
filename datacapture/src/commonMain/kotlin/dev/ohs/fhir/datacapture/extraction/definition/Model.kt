@@ -15,17 +15,11 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
-import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 
 /**
  * Represents one `definitionExtract` directive that initiates extraction of a resource instance.
@@ -67,20 +61,6 @@ internal data class DefinitionPath(
   val canonical: String,
   val resourceType: String,
   val pathSegments: List<String>,
-)
-
-/**
- * Describes how one extracted definition path segment maps to the generated FHIR JSON shape.
- *
- * This is not a spec artifact itself. It is the engine's lookup result for a path segment, telling
- * extraction which JSON field name to write, which serializer descriptor governs that field, and
- * whether the target node is repeating. In practice, it is what lets the engine take a spec path
- * such as `Patient.name.given` and safely write into the right Kotlin FHIR model-backed JSON slot.
- */
-internal data class FieldInfo(
-  val jsonName: String,
-  val descriptor: SerialDescriptor,
-  val isList: Boolean,
 )
 
 /**
@@ -169,45 +149,7 @@ internal class ScopeResource(val canonical: String, val root: AnchorContext)
  * Tracks the current write location inside the resource being built for one extraction scope.
  *
  * As the definition-extract rules walk group items, repeated collections, and descendant
- * definitions, the engine needs to remember which partially built JSON node corresponds to the
- * current resource path anchor.
+ * definitions, the engine needs to remember which element being built corresponds to the current
+ * resource path anchor.
  */
-internal data class AnchorContext(
-  val path: List<String>,
-  val node: MutableJsonObject,
-  val descriptor: SerialDescriptor,
-)
-
-internal sealed interface MutableJsonValue {
-  fun toJsonElement(): JsonElement
-}
-
-internal class MutableJsonObject(
-  val descriptor: SerialDescriptor,
-  val values: MutableMap<String, MutableJsonValue> = mutableMapOf(),
-) : MutableJsonValue {
-  override fun toJsonElement(): JsonElement = toJsonObject()
-
-  fun toJsonObject(resourceType: String? = null): JsonObject = buildJsonObject {
-    resourceType?.let { put("resourceType", JsonPrimitive(it)) }
-    for ((key, value) in values) {
-      val jsonValue = value.toJsonElement()
-      if (jsonValue != JsonNull) {
-        put(key, jsonValue)
-      }
-    }
-  }
-}
-
-internal class MutableJsonArray(val values: MutableList<MutableJsonValue> = mutableListOf()) :
-  MutableJsonValue {
-  override fun toJsonElement(): JsonElement = buildJsonArray {
-    for (value in values) {
-      add(value.toJsonElement())
-    }
-  }
-}
-
-internal class MutableJsonLiteral(private val value: JsonElement) : MutableJsonValue {
-  override fun toJsonElement(): JsonElement = value
-}
+internal class AnchorContext(val path: List<String>, val node: FhirElementNode)
