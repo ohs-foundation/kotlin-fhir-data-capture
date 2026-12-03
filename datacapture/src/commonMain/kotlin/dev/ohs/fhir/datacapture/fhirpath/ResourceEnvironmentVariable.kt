@@ -16,13 +16,16 @@
 package dev.ohs.fhir.datacapture.fhirpath
 
 /**
- * Matches, in a FHIRPath expression, a string literal, a delimited identifier, or the `%resource`
- * environment variable (plain or delimited). Literals are matched so that a `%resource` inside them
- * is left alone; the variable must not be followed by an identifier character, so `%resourceType`
- * is not matched.
+ * Matches, in a FHIRPath expression, a string literal, a delimited identifier, a comment, or the
+ * `%resource` environment variable (plain, quoted or delimited). Literals and comments are matched
+ * so that a `%resource` inside them is left alone; the plain variable must not be followed by an
+ * identifier character, so `%resourceType` is not matched.
  */
 private val resourceEnvironmentVariableRegex =
-  Regex("""'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|%(?:resource|`resource`)(?![A-Za-z0-9_])""")
+  Regex(
+    """'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*[\s\S]*?\*/""" +
+      """|%(?:resource(?![A-Za-z0-9_])|'resource'|`resource`)"""
+  )
 
 /** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
 internal const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"

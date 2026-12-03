@@ -392,6 +392,88 @@ class TemplateExtractionEngineTest {
   }
 
   @Test
+  fun extractsTemplateOfItemNestedUnderAnswer() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "brand-template",
+              "status": "final",
+              "code": { "text": "brand" },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%context.answer.value.first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "smoker",
+              "type": "boolean",
+              "item": [
+                {
+                  "linkId": "brand",
+                  "type": "string",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                      "extension": [
+                        { "url": "template", "valueReference": { "reference": "#brand-template" } }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    // R4 nests a question's child items under its answer.
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "smoker",
+              "answer": [
+                {
+                  "valueBoolean": true,
+                  "item": [ { "linkId": "brand", "answer": [ { "valueString": "Acme" } ] } ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    assertEquals(
+      listOf("Acme"),
+      bundleEntryObjects(result).map {
+        it.getValue("resource").jsonObject.getValue("valueString").jsonPrimitive.content
+      },
+    )
+  }
+
+  @Test
   fun evaluatesItemExpressionsAgainstItemWithResourceBoundToResponse() {
     val questionnaire =
       questionnaire(

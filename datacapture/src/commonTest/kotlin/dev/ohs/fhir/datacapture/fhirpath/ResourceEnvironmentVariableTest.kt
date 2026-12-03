@@ -31,6 +31,23 @@ class ResourceEnvironmentVariableTest {
   }
 
   @Test
+  fun replaceResourceEnvironmentVariableShouldReplaceQuotedResourceVariable() {
+    assertEquals("%qr.id", "%'resource'.id".replaceResourceEnvironmentVariable("qr"))
+  }
+
+  @Test
+  fun replaceResourceEnvironmentVariableShouldSkipComments() {
+    assertEquals(
+      "// patient's id\n%qr.subject",
+      "// patient's id\n%resource.subject".replaceResourceEnvironmentVariable("qr"),
+    )
+    assertEquals(
+      "/* it's %resource */ %qr.id",
+      "/* it's %resource */ %resource.id".replaceResourceEnvironmentVariable("qr"),
+    )
+  }
+
+  @Test
   fun replaceResourceEnvironmentVariableShouldNotReplaceLongerVariableNames() {
     listOf("%resourceType", "%resourceTest", "%resource_name").forEach {
       assertEquals(it, it.replaceResourceEnvironmentVariable("qr"))

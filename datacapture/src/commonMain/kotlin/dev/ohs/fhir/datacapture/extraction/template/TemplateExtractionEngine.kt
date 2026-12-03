@@ -141,9 +141,8 @@ object TemplateExtractionEngine {
    *
    * Each matched item is normalized into one or more extraction contexts to support repeated groups
    * and repeating questions, item-level templates are evaluated for each logical occurrence, and
-   * any allocated `%variables` are carried forward to descendants. If multiple response items are
-   * found for a non-repeating Questionnaire item, extraction uses the first logical occurrence for
-   * direct extraction.
+   * any allocated `%variables` are carried forward to descendants. Every matching response item is
+   * extracted, including several for a non-repeating Questionnaire item.
    */
   private fun traverseQuestionnaireItems(
     questionnaire: Questionnaire,
