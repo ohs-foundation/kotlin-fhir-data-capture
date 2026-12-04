@@ -60,7 +60,9 @@ object DefinitionExtractionEngine {
    *
    * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the Questionnaire or
    *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
-   *   element. Other extraction errors are logged and skip only the affected resource or value.
+   *   element, or a QuestionnaireResponse for another Questionnaire (by canonical URL and version,
+   *   or by `Questionnaire/{id}`). Other extraction errors are logged and skip only the affected
+   *   resource or value.
    */
   fun extractByDefinition(
     questionnaire: Questionnaire,
@@ -109,17 +111,42 @@ object DefinitionExtractionEngine {
     // URLs without version, and the versions only when both sides state one.
     val responseVersion = responseCanonical.canonicalVersion
     val questionnaireVersion = questionnaire.version?.value
-    val matches =
-      questionnaireUrl != null &&
-        canonicalMatches(responseCanonical, questionnaireUrl) &&
-        (responseVersion == null ||
-          questionnaireVersion == null ||
-          responseVersion == questionnaireVersion)
-    if (!matches) {
+    val versionMatches =
+      responseVersion == null ||
+        questionnaireVersion == null ||
+        responseVersion == questionnaireVersion
+    // A response may also refer to its Questionnaire by id (`Questionnaire/123`). An absolute
+    // `https://server/fhir/Questionnaire/123` is compared by id only when the Questionnaire has no
+    // canonical URL, since it cannot be told apart from another Questionnaire's canonical URL.
+    val responseUrl = responseCanonical.canonicalUrl
+    val responseQuestionnaireId = responseUrl.questionnaireReferenceId
+    val questionnaireId = questionnaire.id
+    val urlMatches =
+      when {
+        questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
+
+        responseQuestionnaireId != null &&
+          questionnaireId != null &&
+          (questionnaireUrl == null || responseUrl.startsWith("Questionnaire/")) ->
+          responseQuestionnaireId == questionnaireId
+
+        // Without a URL or a comparable id there is nothing to tell the two apart by.
+        else -> questionnaireUrl == null
+      }
+    if (!(urlMatches && versionMatches)) {
       throw InvalidExtractionInputException(
-        "Mismatching Questionnaire $questionnaireUrl and QuestionnaireResponse " +
+        "Mismatching Questionnaire ${questionnaireUrl ?: questionnaire.id} and QuestionnaireResponse " +
           "(for Questionnaire $responseCanonical)"
       )
     }
   }
+
+  /** The id in a `Questionnaire/{id}` reference, relative or absolute; null for any other value. */
+  private val String.questionnaireReferenceId: String?
+    get() =
+      substringBefore("/_history/")
+        .split('/')
+        .takeIf { it.size >= 2 && it[it.size - 2] == "Questionnaire" }
+        ?.last()
+        ?.takeIf { it.isNotEmpty() }
 }

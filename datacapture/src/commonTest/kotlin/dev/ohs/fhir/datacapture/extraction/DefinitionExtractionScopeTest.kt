@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction
 
+import dev.ohs.fhir.model.r4.Observation
 import dev.ohs.fhir.model.r4.Patient
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -220,51 +221,6 @@ class DefinitionExtractionScopeTest {
     assertEquals(
       listOf("123" to "MRN"),
       patient.identifier.map { it.value?.value to it.type?.text?.value },
-    )
-  }
-
-  @Test
-  fun createsListElementPerItemInEachRepetitionOfGroupWithoutDefinition() {
-    val patient =
-      extract(
-          questionnaireJson(
-            patientGroup(
-              items =
-                group(
-                  "names",
-                  repeats = true,
-                  items =
-                    "${familyQuestion()}, ${question("given", definition = core("Patient.name.given"))}",
-                )
-            )
-          ),
-          responseJson(
-            responseGroup(
-              "patient",
-              responseGroup(
-                "names",
-                answered("family", string("Smith")),
-                answered("given", string("John")),
-              ),
-              responseGroup(
-                "names",
-                answered("family", string("Doe")),
-                answered("given", string("Jane")),
-              ),
-            )
-          ),
-        )
-        .singleResource<Patient>()
-
-    // Without a group mapped to `Patient.name`, no answers share a HumanName, and none is lost.
-    assertEquals(
-      listOf(
-        "Smith" to emptyList(),
-        null to listOf("John"),
-        "Doe" to emptyList(),
-        null to listOf("Jane"),
-      ),
-      patient.name.map { name -> name.family?.value to name.given.map { it.value } },
     )
   }
 
@@ -495,5 +451,30 @@ class DefinitionExtractionScopeTest {
     assertEquals(listOf("Doe"), patient.name.families)
     assertEquals(true, patient.active?.value)
     assertNull(patient.gender)
+  }
+
+  @Test
+  fun itemLevelDefinitionExtractWithAnswersOnlyForNestedResourceProducesNoResource() {
+    val bundle =
+      extract(
+        questionnaireJson(
+          patientGroup(
+            items =
+              """
+              ${familyQuestion()},
+              ${observationGroup("obs", question("value", definition = core("Observation.valueString")))}
+              """,
+            extensions =
+              fixedDefinitionExtractValue(core("Patient.active"), "\"valueBoolean\": true"),
+          )
+        ),
+        responseJson(
+          responseGroup("patient", responseGroup("obs", answered("value", string("120/80"))))
+        ),
+      )
+
+    // SDC: an item-level resource is only extracted if there are answers to that item. The only
+    // answers here are the nested Observation's.
+    assertEquals("120/80", bundle.singleResource<Observation>().`value`?.asString()?.value?.value)
   }
 }

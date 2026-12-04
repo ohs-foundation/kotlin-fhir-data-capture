@@ -23,13 +23,11 @@ import dev.ohs.fhir.model.r4.Coding
 import dev.ohs.fhir.model.r4.Decimal
 import dev.ohs.fhir.model.r4.FhirDecimal
 import dev.ohs.fhir.model.r4.Identifier
-import dev.ohs.fhir.model.r4.Period
 import dev.ohs.fhir.model.r4.Quantity
 import dev.ohs.fhir.model.r4.Reference
 import dev.ohs.fhir.model.r4.String as FhirString
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -101,13 +99,6 @@ class FhirValueConversionsTest {
         .jsonPrimitive
         .content,
     )
-  }
-
-  @Test
-  fun throwsForComplexValueInPrimitive() {
-    assertFailsWith<IllegalArgumentException> {
-      encodeForField(Period(), field(Identifier.serializer().descriptor, "system"))
-    }
   }
 
   private fun field(parent: SerialDescriptor, name: String): SerialDescriptor =

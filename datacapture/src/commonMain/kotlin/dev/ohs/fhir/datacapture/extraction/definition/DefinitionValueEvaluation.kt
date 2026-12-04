@@ -15,7 +15,9 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.elementValue
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
@@ -27,7 +29,8 @@ import dev.ohs.fhir.model.r4.Questionnaire
  * The SDC definition-based spec allows fixed values and calculated FHIRPath values to populate the
  * extracted resource even when the user did not directly answer that exact property. Only
  * directives whose canonical definition matches the scope's canonical are applied. Expressions are
- * evaluated in [scope].
+ * evaluated in [scope]. A directive whose value cannot be written, e.g. a value of a type the
+ * element does not take, is logged and skipped; the rest of the resource is still extracted.
  */
 internal fun applyDefinitionExtractValueDirectives(
   directives: List<DefinitionExtractValueConfig>,
@@ -38,29 +41,58 @@ internal fun applyDefinitionExtractValueDirectives(
 ) {
   directives.forEach { config ->
     val definitionPath = config.definitionFor(resource.canonical)?.pathSegments ?: return@forEach
-    val rawValues =
-      config.expression?.expression?.value?.let(scope::evaluate)
-        ?: listOfNotNull(config.fixedValue?.elementValue)
-    if (rawValues.isEmpty()) {
-      return@forEach
+    try {
+      applyDefinitionExtractValue(
+        config,
+        definitionPath,
+        resource,
+        scope,
+        parentAnchor,
+        directAnchor,
+      )
+    } catch (exception: InvalidExtractionInputException) {
+      throw exception
+    } catch (exception: Exception) {
+      // SDC: log the error and continue as if the directive produced no data.
+      Logger.w(
+        "Skipping definitionExtractValue '${config.definition}' because its value could not be " +
+          "written.",
+        exception,
+      )
+    }
+  }
+}
+
+private fun applyDefinitionExtractValue(
+  config: DefinitionExtractValueConfig,
+  definitionPath: List<String>,
+  resource: ScopeResource,
+  scope: ExpressionScope,
+  parentAnchor: AnchorContext,
+  directAnchor: AnchorContext?,
+) {
+  val rawValues =
+    config.expression?.expression?.value?.let(scope::evaluate)
+      ?: listOfNotNull(config.fixedValue?.elementValue)
+  if (rawValues.isEmpty()) {
+    return
+  }
+
+  val targetAnchor =
+    when {
+      directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
+
+      parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
+        parentAnchor
+
+      else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
     }
 
-    val targetAnchor =
-      when {
-        directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
-
-        parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
-          parentAnchor
-
-        else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
-      }
-
-    writeValuesToDefinitionPath(
-      anchor = targetAnchor,
-      fullPath = definitionPath,
-      rawValues = rawValues,
-    )
-  }
+  writeValuesToDefinitionPath(
+    anchor = targetAnchor,
+    fullPath = definitionPath,
+    rawValues = rawValues,
+  )
 }
 
 /**
@@ -77,10 +109,31 @@ internal class ExpressionScope(
   val base: Any,
   val questionnaireItem: Questionnaire.Item?,
   val allocateIds: Map<String, String>,
-  /** `extractAllocateId` variables that hold several ids, e.g. one per answer. */
-  val allocatedIdLists: Map<String, List<String>> = emptyMap(),
+  /**
+   * For a repeating question that declares `extractAllocateId`, each answer's variables. The item
+   * is evaluated once for all its answers, so its expressions see every answer's id.
+   */
+  val answerAllocateIds: List<Map<String, String>> = emptyList(),
 ) {
-  fun evaluate(expression: String): List<Any> =
+  /**
+   * Evaluates [expression] in this scope.
+   *
+   * An expression that uses a per-answer `extractAllocateId` variable is evaluated once per answer,
+   * with that answer's id, and the results are concatenated: `%id` yields every answer's id. The
+   * FHIRPath engine (fhir-path 1.0.0-beta06) binds a list variable as a single item instead of a
+   * collection, so the ids cannot be passed as one collection-valued variable.
+   */
+  fun evaluate(expression: String): List<Any> {
+    val usesAnswerId =
+      answerAllocateIds.any { ids -> ids.keys.any { expression.referencesVariable(it) } }
+    return if (usesAnswerId) {
+      answerAllocateIds.flatMap { evaluate(expression, allocateIds + it) }
+    } else {
+      evaluate(expression, allocateIds)
+    }
+  }
+
+  private fun evaluate(expression: String, allocateIds: Map<String, String>): List<Any> =
     FhirPathService.evaluate(
       expression = expression.replaceResourceEnvironmentVariable(),
       resource = base,
@@ -90,7 +143,6 @@ internal class ExpressionScope(
           put("questionnaire", inputs.questionnaire)
           questionnaireItem?.let { put("qItem", it) }
           putAll(allocateIds)
-          putAll(allocatedIdLists)
         },
     )
 
@@ -104,4 +156,10 @@ internal class ExpressionScope(
         path = "definition extraction expression '$expression'",
       )
       ?.takeIf { it.isNotBlank() }
+}
+
+/** True when this FHIRPath expression uses the environment variable [name]: `%name` or %`name`. */
+private fun String.referencesVariable(name: String): Boolean {
+  val escaped = Regex.escape(name)
+  return Regex("%(`$escaped`|$escaped(?![A-Za-z0-9_]))").containsMatchIn(this)
 }

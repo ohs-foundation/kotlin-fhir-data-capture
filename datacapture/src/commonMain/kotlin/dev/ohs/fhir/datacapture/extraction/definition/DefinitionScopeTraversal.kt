@@ -22,9 +22,10 @@ import dev.ohs.fhir.model.r4.Bundle
  * Recursively finds nested `definitionExtract` scopes below the Questionnaire root.
  *
  * The SDC definition-based rules say that item-level `definitionExtract` directives only create a
- * resource when the corresponding QuestionnaireResponse item has content, and that repeating items
- * create a distinct resource per repetition. This traversal enforces both rules while also carrying
- * inherited `extractAllocateId` variables down the tree.
+ * resource when the corresponding QuestionnaireResponse item has answers (see
+ * [QuestionnaireItemResponsePair.hasContentForScope]), and that repeating items create a distinct
+ * resource per repetition. This traversal enforces both rules while also carrying inherited
+ * `extractAllocateId` variables down the tree.
  */
 internal fun extractNestedDefinitionScopeEntries(
   pairs: List<QuestionnaireItemResponsePair>,
@@ -44,9 +45,6 @@ private fun extractEntriesForScopeInstance(
   inputs: ExtractionInputs,
   allocateIds: Map<String, String>,
 ): List<Bundle.Entry> {
-  if (!instance.hasContent) {
-    return emptyList()
-  }
   val scope =
     ExpressionScope(
       inputs = inputs,
@@ -55,6 +53,9 @@ private fun extractEntriesForScopeInstance(
       allocateIds = allocateIds,
     )
   return instance.definitionExtracts.mapNotNull { definitionExtract ->
+    if (!instance.hasContentForScope(definitionExtract.definition)) {
+      return@mapNotNull null
+    }
     materializeValidEntryOrNull(
       scopeDescription =
         "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'"

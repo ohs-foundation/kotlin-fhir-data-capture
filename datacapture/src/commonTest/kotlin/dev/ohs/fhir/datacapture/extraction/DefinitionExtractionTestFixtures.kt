@@ -53,16 +53,19 @@ internal fun extract(
     resolveProfileResourceType = resolveProfileResourceType,
   )
 
-/** A Questionnaire at [QUESTIONNAIRE_URL] with root [extensions] and top-level [items]. */
+/** A Questionnaire at [url] with root [extensions] and top-level [items]. */
 internal fun questionnaireJson(
   items: String,
   extensions: String = "",
   version: String? = null,
+  url: String? = QUESTIONNAIRE_URL,
+  id: String? = null,
 ): String =
   """
   {
     "resourceType": "Questionnaire",
-    "url": "$QUESTIONNAIRE_URL",
+    ${id?.let { "\"id\": \"$it\"," }.orEmpty()}
+    ${url?.let { "\"url\": \"$it\"," }.orEmpty()}
     ${version?.let { "\"version\": \"$it\"," }.orEmpty()}
     "status": "active",
     "extension": [ $extensions ],

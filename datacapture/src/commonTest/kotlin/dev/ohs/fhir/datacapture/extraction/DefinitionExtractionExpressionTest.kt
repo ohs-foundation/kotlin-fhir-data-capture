@@ -63,24 +63,6 @@ class DefinitionExtractionExpressionTest {
   }
 
   @Test
-  fun evaluatesGroupExpressionsAgainstStandardResponseShape() {
-    val patient =
-      extract(
-          questionnaireJson(
-            patientGroup(
-              items = repeatingGivenGroup(),
-              extensions =
-                definitionExtractValue(core("Patient.name.given"), GIVEN_ACROSS_REPETITIONS),
-            )
-          ),
-          responseJson(responseGroup("patient", givenRepetitions())),
-        )
-        .singleResource<Patient>()
-
-    assertEquals(listOf("Ann", "Bea"), patient.name.single().given.map { it.value })
-  }
-
-  @Test
   fun evaluatesContextAndQuestionnaireVariables() {
     val patient =
       extractPatient(

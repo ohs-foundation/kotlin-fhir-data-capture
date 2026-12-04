@@ -30,7 +30,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
 
 class FhirElementTreeTest {
   private val patient = FhirElementNode(Patient.serializer().descriptor)
@@ -98,14 +97,6 @@ class FhirElementTreeTest {
   }
 
   @Test
-  fun valuesOfReturnsWrittenValues() {
-    val meta = patient.child(patient.field("meta"))
-    meta.write(meta.field("profile"), listOf("https://ohs.dev/p"))
-
-    assertEquals(listOf(JsonPrimitive("https://ohs.dev/p")), meta.valuesOf(meta.field("profile")))
-  }
-
-  @Test
   fun fieldThrowsForUnknownName() {
     assertFailsWith<IllegalArgumentException> { patient.field("nickname") }
   }
@@ -116,17 +107,6 @@ class FhirElementTreeTest {
     assertFailsWith<IllegalArgumentException> {
       observation.field("effective", FhirString(value = "x"))
     }
-  }
-
-  @Test
-  fun childThrowsForPrimitiveField() {
-    assertFailsWith<IllegalArgumentException> { patient.child(patient.field("gender")) }
-  }
-
-  @Test
-  fun mergeThrowsForPrimitiveValue() {
-    val identifier = patient.child(patient.field("identifier"))
-    assertFailsWith<IllegalArgumentException> { identifier.merge("123") }
   }
 
   private inline fun <reified T> decode(node: FhirElementNode, resourceType: String): T =

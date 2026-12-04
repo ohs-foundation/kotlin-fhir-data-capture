@@ -18,7 +18,6 @@ package dev.ohs.fhir.datacapture.extraction
 import dev.ohs.fhir.model.r4.Condition
 import dev.ohs.fhir.model.r4.Observation
 import dev.ohs.fhir.model.r4.Patient
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -246,9 +245,6 @@ class DefinitionExtractionBundleEntryTest {
     assertEquals(conditionFullUrls, observations.map { it.focus.single().reference?.value })
   }
 
-  // fhir-path 1.0.0-beta06 binds a list variable as one item; kotlin-fhirpath #136 (after beta06)
-  // spreads it into a collection. Enable with fhir-path 1.0.0-beta07.
-  @Ignore
   @Test
   fun exposesEveryAnswersAllocatedIdToRepeatingQuestionsOwnExpressions() {
     val bundle =

@@ -91,15 +91,11 @@ internal class QuestionnaireItemResponsePair(
   val allocatedIds: Map<String, String>,
 ) {
   /**
-   * For a repeating question, each `extractAllocateId` variable with every answer's id. The item's
-   * own expressions are evaluated once for all answers, so they see all the ids.
+   * For a repeating question that declares `extractAllocateId`, each answer's variables. Empty
+   * otherwise. The item's own expressions cover all answers, so they see every answer's ids.
    */
-  val answerAllocatedIds: Map<String, List<String>>
-    get() =
-      answerInstances
-        .flatMap { it.allocatedIds.keys }
-        .distinct()
-        .associateWith { name -> answerInstances.mapNotNull { it.allocatedIds[name] } }
+  val answerAllocatedIds: List<Map<String, String>>
+    get() = answerInstances.map { it.allocatedIds }.filter { it.isNotEmpty() }
 
   /** The instances that start scopes and own child items: [answerInstances], or this pair. */
   val scopeInstances: List<QuestionnaireItemResponsePair>
@@ -123,10 +119,45 @@ internal class QuestionnaireItemResponsePair(
 
   /** True when this item, or an item below it, has an answer value. */
   val hasContent: Boolean by lazy {
-    responseItem.answer.any { it.value != null } ||
-      children.any { it.hasContent } ||
-      answerInstances.any { it.hasContent }
+    hasAnswerValue || children.any { it.hasContent } || answerInstances.any { it.hasContent }
   }
+
+  private val hasAnswerValue: Boolean
+    get() = responseItem.answer.any { it.value != null }
+
+  /**
+   * True when this item has an answer for the resource a `definitionExtract` for [canonical] on it
+   * would create. SDC extracts an item-level resource only "if there are answers to that item".
+   * Answers below a descendant that starts a scope of its own belong to that descendant's resource,
+   * so they count only when an item there writes into [canonical], by its `definition` or a
+   * `definitionExtractValue`. Otherwise a group whose only answers are for a nested resource would
+   * extract a resource without any answer.
+   */
+  fun hasContentForScope(canonical: String): Boolean =
+    hasContentForScope(canonical, insideNestedScope = false)
+
+  private fun hasContentForScope(canonical: String, insideNestedScope: Boolean): Boolean {
+    val counts = if (insideNestedScope) hasContent && writesInto(canonical) else hasAnswerValue
+    if (counts) {
+      return true
+    }
+    return answerInstances.any { it.hasContentForScope(canonical, insideNestedScope) } ||
+      children.any { child ->
+        // A child scope for the same canonical is never walked for this resource.
+        !child.startsOwnScopeFor(canonical) &&
+          child.hasContentForScope(
+            canonical,
+            insideNestedScope = insideNestedScope || child.definitionExtracts.isNotEmpty(),
+          )
+      }
+  }
+
+  /**
+   * True when this item's `definition` or one of its `definitionExtractValue`s is for [canonical].
+   */
+  private fun writesInto(canonical: String): Boolean =
+    definitionPathFor(canonical) != null ||
+      definitionExtractValues.any { it.definitionFor(canonical) != null }
 
   /**
    * True when this item declares its own `definitionExtract` for [canonical]. Such an item creates

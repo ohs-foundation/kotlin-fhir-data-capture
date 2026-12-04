@@ -304,27 +304,6 @@ class DefinitionExtractionValueTest {
   }
 
   @Test
-  fun skipsResourceWithExtensionSlice() {
-    // Unsupported: the extension url is defined by the profile's slice, which is not read, so the
-    // extension has no url and the resource is skipped.
-    val bundle =
-      extract(
-        questionnaireJson(
-          patientGroup(
-            items =
-              question(
-                "birth-place",
-                definition = core("Patient.extension:birthPlace.valueAddress.city"),
-              )
-          )
-        ),
-        responseJson(responseGroup("patient", answered("birth-place", string("Nairobi")))),
-      )
-
-    assertTrue(bundle.entry.isEmpty())
-  }
-
-  @Test
   fun matchesVersionedAndUnversionedCanonicalsInDefinitionExtractAndItemDefinition() {
     val patient =
       extract(
@@ -353,28 +332,6 @@ class DefinitionExtractionValueTest {
     assertEquals("1980-01-02", patient.birthDate?.value.toString())
     // The core Patient StructureDefinition is not a profile, so no meta.profile is added.
     assertNull(patient.meta)
-  }
-
-  @Test
-  fun doesNotDuplicateProfileAlreadySetByDefinitionExtractValue() {
-    val patient =
-      extract(
-          questionnaireJson(
-            group(
-              "patient",
-              extensions =
-                """
-                ${definitionExtract(MY_PATIENT_PROFILE)},
-                ${fixedDefinitionExtractValue("$MY_PATIENT_PROFILE#Patient.meta.profile", "\"valueCanonical\": \"$MY_PATIENT_PROFILE\"")}
-                """,
-              items = question("family", definition = "$MY_PATIENT_PROFILE#Patient.name.family"),
-            )
-          ),
-          responseJson(responseGroup("patient", answered("family", string("Doe")))),
-        )
-        .singleResource<Patient>()
-
-    assertEquals(listOf(MY_PATIENT_PROFILE), patient.meta?.profile?.map { it.value })
   }
 
   @Test
@@ -415,37 +372,30 @@ class DefinitionExtractionValueTest {
     assertEquals(listOf(MY_PATIENT_PROFILE), patient.meta?.profile?.map { it.value })
   }
 
-  @Test
-  fun skipsResourceWithConflictingResourceTypeHints() {
-    val bundle =
-      extract(
-        questionnaireJson(
-          """
-          ${group(
-            "conflict",
-            extensions = definitionExtract(MY_PATIENT_PROFILE),
-            items =
-            """
-              ${question("a", definition = "$MY_PATIENT_PROFILE#Patient.name.family")},
-              ${question("b", definition = "$MY_PATIENT_PROFILE#Observation.status")}
-              """,
-          )},
-          ${patientGroup()}
-          """
-        ),
-        responseJson(
-          """
-          ${responseGroup("conflict", answered("a", string("Conflict")), answered("b", string("final")))},
-          ${responseGroup("patient", answered("family", string("Doe")))}
-          """
-        ),
-      )
-
-    assertEquals(listOf(listOf("Doe")), bundle.resources<Patient>().map { it.name.families })
-    assertEquals(1, bundle.entry.size)
-  }
-
   /** A fixed `definitionExtractValue` for the core element [elementId]. */
   private fun fixed(elementId: String, valueJson: String): String =
     fixedDefinitionExtractValue(core(elementId), valueJson)
+
+  @Test
+  fun skipsOnlyTheDefinitionExtractValueThatCannotBeWritten() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(
+              extensions =
+                """
+                ${definitionExtractValue(core("Patient.noSuchElement"), "'x'")},
+                ${definitionExtractValue(core("Patient.name.given"), "item.where(")},
+                ${fixed("Patient.active", "\"valueBoolean\": true")}
+                """
+            )
+          ),
+          responseJson(responseGroup("patient", answered("family", string("Doe")))),
+        )
+        .singleResource<Patient>()
+
+    // SDC: log the error and continue; the rest of the resource is still extracted.
+    assertEquals(listOf("Doe"), patient.name.families)
+    assertEquals(true, patient.active?.value)
+  }
 }

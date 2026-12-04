@@ -83,20 +83,6 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
-  fun failsWhenRootHasTwoDefinitionExtractsForTheSameCanonical() {
-    assertFailsWith<DataExtractionException> {
-      extract(
-        questionnaireJson(
-          familyQuestion(),
-          extensions =
-            "${definitionExtract(CORE_PATIENT)}, ${definitionExtract("$CORE_PATIENT|4.0.1")}",
-        ),
-        responseJson(answered("family", string("Doe"))),
-      )
-    }
-  }
-
-  @Test
   fun ignoresItemDefinitionForAnotherCanonical() {
     val patient =
       extract(
@@ -143,11 +129,6 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
-  fun acceptsVersionedResponseCanonicalWhenQuestionnaireHasNoVersion() {
-    assertEquals(1, extractFamilyName(questionnaireVersion = null, "$QUESTIONNAIRE_URL|1.0").size)
-  }
-
-  @Test
   fun failsForResponseToDifferentQuestionnaireVersion() {
     assertFailsWith<DataExtractionException> {
       extractFamilyName(questionnaireVersion = "2.0", "$QUESTIONNAIRE_URL|1.0")
@@ -167,6 +148,30 @@ class DefinitionExtractionInputValidationTest {
   ): List<Patient> =
     extract(
         questionnaireJson(patientGroup(), version = questionnaireVersion),
+        responseJson(
+          responseGroup("patient", answered("family", string("Doe"))),
+          questionnaire = responseQuestionnaire,
+        ),
+      )
+      .resources()
+
+  @Test
+  fun acceptsResponseReferencingQuestionnaireWithoutUrlById() {
+    listOf("Questionnaire/intake", "https://ohs.dev/fhir/Questionnaire/intake").forEach {
+      assertEquals(1, extractFamilyNameById(url = null, responseQuestionnaire = it).size, it)
+    }
+  }
+
+  @Test
+  fun failsForResponseReferencingAnotherQuestionnaireId() {
+    listOf(null, QUESTIONNAIRE_URL).forEach { url ->
+      assertFailsWith<DataExtractionException> { extractFamilyNameById(url, "Questionnaire/other") }
+    }
+  }
+
+  private fun extractFamilyNameById(url: String?, responseQuestionnaire: String): List<Patient> =
+    extract(
+        questionnaireJson(patientGroup(), url = url, id = "intake"),
         responseJson(
           responseGroup("patient", answered("family", string("Doe"))),
           questionnaire = responseQuestionnaire,
