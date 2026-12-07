@@ -431,8 +431,10 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 - An item or `definitionExtractValue` that cannot be written, for example because its `definition`
   names an element that does not exist, does not throw. The failure is logged and the item, with
   the items below it, or the value is omitted.
-- A resource that cannot be built does not throw. The failure is logged and the resource is
-  omitted.
+- A resource that cannot be built, for example because a coded answer is not in a required value
+  set, does not throw. The failure is logged and the resource is omitted. When another extracted
+  resource refers to its `fullUrl`, `DefinitionExtractionEngine.extract()` throws
+  `DataExtractionException` instead.
 
 See the [SDC definition-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract)
 for the full model.

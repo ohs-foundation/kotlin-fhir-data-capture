@@ -175,7 +175,13 @@ internal class ExtractionInputs(
   val questionnaire: Questionnaire,
   val questionnaireResponse: QuestionnaireResponse,
   val resolveProfileResourceType: ((String) -> String?)?,
-)
+) {
+  /**
+   * The `fullUrl`s of resources that could not be built and were left out of the Bundle, see
+   * [requireNoReferenceToDroppedEntries].
+   */
+  val droppedFullUrls = mutableListOf<String>()
+}
 
 /** The resource built for one `definitionExtract` scope: its canonical and its root node. */
 internal class ScopeResource(
@@ -227,34 +233,42 @@ internal class ScopeResource(
   }
 
   /**
-   * Records that answers were written into the single-value field [fieldName] of [element]. For a
-   * choice element, [fieldName] is the variant written (`valueQuantity`) and [choiceName] the
-   * element's name (`value`).
+   * Checks that no answers were written yet into the single-value field [fieldName] of [element].
+   * For a choice element, [fieldName] is the variant to write (`valueQuantity`) and [choiceName]
+   * the element's name (`value`).
    *
    * @throws InvalidExtractionInputException if answers of another item, or of another response item
    *   for the same item, already were, also as another variant of the same choice: together they
    *   are several answers for a single-value element.
    */
-  fun claimAnsweredSingleValueField(
+  fun requireUnansweredSingleValueField(
     element: FhirElementNode,
     fieldName: String,
     choiceName: String?,
     fullPath: List<String>,
   ) {
-    val fields = answeredSingleValueFields.getOrPut(element) { mutableSetOf() }
-    val choices = answeredChoices.getOrPut(element) { mutableSetOf() }
-    val isRepeated =
+    val fields = answeredSingleValueFields[element].orEmpty()
+    val choices = answeredChoices[element].orEmpty()
+    val isAnswered =
       fieldName in fields ||
         choices.any { fieldName.isChoiceVariantOf(it) } ||
         (choiceName != null && fields.any { it.isChoiceVariantOf(choiceName) })
-    if (isRepeated) {
+    if (isAnswered) {
       throw InvalidExtractionInputException(
         "Element '${fullPath.joinToString(".")}' holds a single value but received answers from " +
           "several items."
       )
     }
-    fields += fieldName
-    choiceName?.let { choices += it }
+  }
+
+  /** Records that answers were written, see [requireUnansweredSingleValueField]. */
+  fun markSingleValueFieldAnswered(
+    element: FhirElementNode,
+    fieldName: String,
+    choiceName: String?,
+  ) {
+    answeredSingleValueFields.getOrPut(element) { mutableSetOf() } += fieldName
+    choiceName?.let { answeredChoices.getOrPut(element) { mutableSetOf() } += it }
   }
 }
 

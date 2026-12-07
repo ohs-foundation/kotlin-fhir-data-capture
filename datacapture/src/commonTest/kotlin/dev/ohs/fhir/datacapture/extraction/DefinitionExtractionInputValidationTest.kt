@@ -145,6 +145,39 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun failsWhenResourceThatCannotBeBuiltIsReferenced() {
+    // "X" is not an administrative gender, which only shows when the Patient is decoded.
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        extract(
+          questionnaireJson(
+            extensions = extractAllocateId("patientId"),
+            items =
+              """
+              ${group(
+              "patient",
+              question("gender", definition = core("Patient.gender")),
+              extensions = definitionExtract(CORE_PATIENT, "fullUrl" to "%patientId"),
+            )},
+              ${observationGroup(
+              "observation",
+              question("note"),
+              extensions = definitionExtractValue(core("Observation.subject.reference"), "%patientId"),
+            )}
+              """,
+          ),
+          responseJson(
+            """
+            ${responseGroup("patient", answered("gender", string("X")))},
+            ${responseGroup("observation", answered("note", string("x")))}
+            """
+          ),
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("urn:uuid:"), exception.message)
+  }
+
+  @Test
   fun failsWhenItemDefinitionHasNoElementPath() {
     val exception =
       assertFailsWith<DataExtractionException> {

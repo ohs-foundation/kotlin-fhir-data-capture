@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
+import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.model.r4.Bundle
@@ -139,6 +140,55 @@ private fun buildRequestJson(
   // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing".
   definitionExtract.ifModifiedSinceExpression?.let(scope::evaluateToInstant)?.let {
     put("ifModifiedSince", JsonPrimitive(it))
+  }
+}
+
+/**
+ * Extracts the entry of one `definitionExtract` scope, see [extractBundleEntryForDefinitionScope],
+ * or returns null when it cannot be built. The `fullUrl` of such a dropped entry is recorded, see
+ * [requireNoReferenceToDroppedEntries].
+ */
+internal fun extractEntryOrNull(
+  definitionExtract: DefinitionExtractConfig,
+  scope: ExpressionScope,
+  scopePairs: List<QuestionnaireItemResponsePair>,
+  scopeDescription: String,
+): Bundle.Entry? {
+  val entry =
+    materializeValidEntryOrNull(scopeDescription) {
+      extractBundleEntryForDefinitionScope(definitionExtract, scope, scopePairs)
+    }
+  if (entry == null) {
+    val fullUrl =
+      try {
+        definitionExtract.fullUrlExpression?.let(scope::evaluateToString)
+      } catch (exception: Exception) {
+        null
+      }
+    fullUrl?.let { scope.inputs.droppedFullUrls += it }
+  }
+  return entry
+}
+
+/**
+ * Fails the extraction when one of [entries] refers to the `fullUrl` of a resource that could not
+ * be built. Such a transaction Bundle would be rejected, or leave a resource without the one it
+ * depends on, so logging and continuing is not an option here.
+ *
+ * @throws DataExtractionException if there is such a reference
+ */
+internal fun requireNoReferenceToDroppedEntries(
+  droppedFullUrls: List<String>,
+  entries: List<Bundle.Entry>,
+) {
+  if (droppedFullUrls.isEmpty() || entries.isEmpty()) return
+  val extracted = entries.joinToString { json.encodeToString(Bundle.Entry.serializer(), it) }
+  val referenced = droppedFullUrls.filter { JsonPrimitive(it).toString() in extracted }
+  if (referenced.isNotEmpty()) {
+    throw DataExtractionException(
+      "Extracted resources refer to ${referenced.joinToString()}, but the resource with that " +
+        "fullUrl could not be built. See the logged warnings."
+    )
   }
 }
 

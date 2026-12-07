@@ -72,12 +72,16 @@ class DefinitionExtractionExpressionTest {
           core("Patient.name.given"),
           "%context.item.where(linkId = 'family').answer.value.first() + '-given'",
         )},
-          ${definitionExtractValue(core("Patient.identifier.system"), "%questionnaire.url")}
+          ${definitionExtractValue(core("Patient.identifier.system"), "%questionnaire.url")},
+          ${definitionExtractValue(core("Patient.identifier.value"), "%qitem.linkId")}
           """
       )
 
     assertEquals(listOf("Doe-given"), patient.name.single().given.map { it.value })
-    assertEquals(listOf(QUESTIONNAIRE_URL), patient.identifier.map { it.system?.value })
+    assertEquals(
+      listOf(QUESTIONNAIRE_URL to "patient"),
+      patient.identifier.map { it.system?.value to it.value?.value },
+    )
   }
 
   @Test

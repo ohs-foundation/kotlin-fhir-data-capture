@@ -151,7 +151,11 @@ internal class ExpressionScope(
     val variables = buildMap {
       put(QUESTIONNAIRE_RESPONSE_VARIABLE, inputs.questionnaireResponse)
       put("questionnaire", inputs.questionnaire)
-      questionnaireItem?.let { put("qItem", it) }
+      questionnaireItem?.let {
+        // SDC names the variable `%qitem`; `%qItem` is this library's earlier spelling.
+        put("qitem", it)
+        put("qItem", it)
+      }
       putAll(allocateIds)
     }
     return if (failOnError) {

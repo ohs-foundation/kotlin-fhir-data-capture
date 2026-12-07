@@ -28,7 +28,7 @@ import dev.ohs.fhir.datacapture.extraction.tree.fhirField
  * Questionnaire items; the extractor creates the missing backbone/data type objects as needed and
  * only enforces cardinality when the target leaf is singular. [answersFor] is the resource being
  * built when [rawValues] are an item's answers, so that answers of several items for one
- * single-value element fail, see [ScopeResource.claimAnsweredSingleValueField].
+ * single-value element fail, see [ScopeResource.requireUnansweredSingleValueField].
  */
 internal fun writeValuesToDefinitionPath(
   anchor: AnchorContext,
@@ -44,20 +44,17 @@ internal fun writeValuesToDefinitionPath(
   }
   val parent = ensureDefinitionPathAnchor(anchor, fullPath.dropLast(1)).node
   val field = parent.field(fullPath.last(), sample = rawValues.first())
-  val values =
-    if (field.isList) {
-      rawValues
-    } else {
-      answersFor?.claimAnsweredSingleValueField(
-        element = parent,
-        fieldName = field.name,
-        choiceName =
-          fullPath.last().takeIf { it != field.name } ?: parent.descriptor.choiceNameOf(field.name),
-        fullPath = fullPath,
-      )
-      listOf(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))
-    }
-  parent.write(field, values)
+  if (field.isList) {
+    parent.write(field, rawValues)
+    return
+  }
+  val choiceName =
+    fullPath.last().takeIf { it != field.name } ?: parent.descriptor.choiceNameOf(field.name)
+  answersFor?.requireUnansweredSingleValueField(parent, field.name, choiceName, fullPath)
+  val value = singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement)
+  parent.write(field, listOf(value))
+  // Recorded only once written, so that an answer that could not be written does not count.
+  answersFor?.markSingleValueFieldAnswered(parent, field.name, choiceName)
 }
 
 /**

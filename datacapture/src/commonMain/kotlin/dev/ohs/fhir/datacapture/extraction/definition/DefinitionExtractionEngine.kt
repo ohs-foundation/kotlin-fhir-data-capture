@@ -61,8 +61,9 @@ object DefinitionExtractionEngine {
    * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the Questionnaire or
    *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
    *   element, or a QuestionnaireResponse for another Questionnaire (by canonical URL and version,
-   *   or by `Questionnaire/{id}`). Other extraction errors are logged and skip only the affected
-   *   resource or value.
+   *   or by `Questionnaire/{id}`), or if a resource that could not be built is referred to by
+   *   another extracted resource. Other extraction errors are logged and skip only the affected
+   *   resource, item or value.
    */
   fun extract(
     questionnaire: Questionnaire,
@@ -85,12 +86,14 @@ object DefinitionExtractionEngine {
       )
     val entries =
       questionnaire.definitionExtractExtensions.mapNotNull { definitionExtract ->
-        materializeValidEntryOrNull(
-          scopeDescription = "Questionnaire definition '${definitionExtract.definition}'"
-        ) {
-          extractBundleEntryForDefinitionScope(definitionExtract, rootScope, rootPairs)
-        }
+        extractEntryOrNull(
+          definitionExtract,
+          rootScope,
+          rootPairs,
+          scopeDescription = "Questionnaire definition '${definitionExtract.definition}'",
+        )
       } + extractNestedDefinitionScopeEntries(rootPairs, inputs, rootAllocateIds)
+    requireNoReferenceToDroppedEntries(inputs.droppedFullUrls, entries)
 
     if (entries.isEmpty()) {
       Logger.w(

@@ -58,12 +58,13 @@ private fun extractEntriesForScopeInstance(
     if (!instance.hasContentForScope(definitionExtract.definition)) {
       return@mapNotNull null
     }
-    materializeValidEntryOrNull(
+    extractEntryOrNull(
+      definitionExtract,
+      scope,
+      listOf(instance),
       scopeDescription =
-        "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'"
-    ) {
-      extractBundleEntryForDefinitionScope(definitionExtract, scope, listOf(instance))
-    }
+        "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'",
+    )
   }
 }
 

@@ -440,7 +440,9 @@ class DefinitionExtractionValueTest {
                 ${question("typo", definition = core("Patient.brithDate"))},
                 ${question("other-type", definition = "$CORE_PATIENT#Person.name.given")},
                 ${question("wrong-value", definition = core("Patient.maritalStatus.coding"))},
-                ${question("slice", definition = core("Patient.extension:birthPlace.value[x]"))}
+                ${question("slice", definition = core("Patient.extension:birthPlace.value[x]"))},
+                ${question("bad-born", "quantity", core("Patient.birthDate"))},
+                ${question("born", "date", core("Patient.birthDate"))}
                 """,
               extensions =
                 """
@@ -458,6 +460,8 @@ class DefinitionExtractionValueTest {
               answered("other-type", string("Jane")),
               answered("wrong-value", string("M")),
               answered("slice", string("Nairobi")),
+              answered("bad-born", "\"valueQuantity\": { \"value\": 1980 }"),
+              answered("born", "\"valueDate\": \"1980-01-02\""),
             )
           ),
         )
@@ -466,5 +470,7 @@ class DefinitionExtractionValueTest {
     // SDC: log the error and continue; the rest of the resource is still extracted.
     assertEquals(listOf("Doe" to emptyList()), patient.name.map { it.family?.value to it.given })
     assertEquals(true, patient.active?.value)
+    // An answer that could not be written does not count as an answer for its element.
+    assertEquals("1980-01-02", patient.birthDate?.value.toString())
   }
 }

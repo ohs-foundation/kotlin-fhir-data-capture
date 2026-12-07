@@ -108,7 +108,11 @@ internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = bu
   putAll(variables)
   put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
   put("questionnaire", questionnaire)
-  questionnaireItem?.let { put("qItem", it) }
+  questionnaireItem?.let {
+    // SDC names the variable `%qitem`; `%qItem` is this library's earlier spelling.
+    put("qitem", it)
+    put("qItem", it)
+  }
 }
 
 /**
