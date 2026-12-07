@@ -22,8 +22,8 @@ A Kotlin Multiplatform library for collecting, validating, and processing struct
 - Answer validation against questionnaire constraints, with per-field error messages and a
   standalone validation API
 - Pagination, review page, read-only mode, repeating groups, and entry-mode control
-- Template-based [data extraction](#extracting-fhir-resources) of FHIR resources from
-  questionnaire responses
+- Template-based and definition-based [data extraction](#extracting-fhir-resources) of FHIR
+  resources from questionnaire responses
 - FHIRPath evaluation powered by
   [Kotlin FHIRPath](https://github.com/ohs-foundation/kotlin-fhirpath)
 - Predictable and [well-documented](#conformance) behavior, including explicit documentation of
@@ -48,8 +48,8 @@ standard extension.
 
 The library implements a subset of the
 [Structured Data Capture implementation guide STU4 (v4.0.0)](https://hl7.org/fhir/uv/sdc/STU4/).
-Advanced rendering, form behavior and calculation, and template-based extraction are implemented.
-The SDC population module and the other extraction mechanisms are not.
+Advanced rendering, form behavior and calculation, and template-based and definition-based
+extraction are implemented. The SDC population module and the other extraction mechanisms are not.
 
 See [SDC conformance](docs/conformance.md#structured-data-capture-specification) for
 feature-by-feature status, supported expression languages, and FHIRPath environment variables.
@@ -235,12 +235,12 @@ otherwise storing them, is the caller's responsibility.
 The following table lists the SDC extraction mechanisms and their entry points. See
 [extraction conformance](docs/conformance.md#data-extraction) for extension-level status.
 
-| Mechanism                                                                               | Entry point                                                                                                                              | Support |
-|:----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|:--------|
-| [Template-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)     | [`TemplateExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/template/TemplateExtractionEngine.kt) | ✅      |
-| [Definition-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract) |                                                                                                                                          | ⛔      |
-| [StructureMap-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#map-extract)      |                                                                                                                                          | ⛔      |
-| [Observation-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#obs-extract)       |                                                                                                                                          | ⛔      |
+| Mechanism                                                                               | Entry point                                                                                                                                    | Support |
+|:----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------|:--------|
+| [Template-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)     | [`TemplateExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/template/TemplateExtractionEngine.kt)       | ✅       |
+| [Definition-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract) | [`DefinitionExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/definition/DefinitionExtractionEngine.kt) | ⚠️      |
+| [StructureMap-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#map-extract)      |                                                                                                                                                | ⛔       |
+| [Observation-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#obs-extract)       |                                                                                                                                                | ⛔       |
 
 #### Template-based extraction
 
@@ -343,6 +343,89 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
 
 See the [SDC template-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)
 for the full model, including cross-resource references via `sdc-questionnaire-extractAllocateId`.
+
+#### Definition-based extraction
+
+`DefinitionExtractionEngine` builds resources from the structure of the `Questionnaire`:
+
+1. A `definitionExtract` extension on the `Questionnaire` or on an item starts a resource of the
+   type or profile named by its `definition` canonical.
+2. Items below it whose `definition` is `<canonical>#<element id>` write their answers into that
+   element. See [Definition extensions](#definition-extensions).
+3. `DefinitionExtractionEngine.extract()` walks the `QuestionnaireResponse` and returns a `Bundle`
+   of the resulting resources.
+
+##### Definition extensions
+
+- **`sdc-questionnaire-definitionExtract`**: placed on the `Questionnaire` or on an item. Produces
+  one `Bundle` entry per extracted resource. `DefinitionExtractionEngine` generates the entry's
+  `fullUrl` and `request`: a `POST` when the extracted resource has no `id`, and a `PUT` otherwise.
+  - On the `Questionnaire`, the resource is always extracted.
+  - On an item, the resource is extracted once per group instance for a repeating group, once per
+    answer for a repeating question, and once otherwise.
+  - An item-level resource is not extracted when the item has no answers, or when its only
+    answers belong to a nested `definitionExtract` for another resource.
+  - The `fullUrl`, `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifNoneExist` directives are
+    FHIRPath expressions.
+  - When the canonical is a profile, it is added to `meta.profile`.
+- **`Questionnaire.item.definition`**: writes the item's answers into the element it names, for
+  example `http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family`.
+  - A group mapped to an element creates one element per group instance, and its child items
+    write into that element. Outside such a group, each item creates its own element.
+  - Intermediate elements are created as needed.
+  - A choice element is resolved from the answer type (`Observation.value[x]`) or from the
+    element id (`Observation.valueQuantity`).
+  - A `definition` for another canonical is ignored.
+- **`sdc-questionnaire-definitionExtractValue`**: writes a `fixed-value`, or the result of a
+  FHIRPath `expression`, into the element named by its `definition`.
+  - On the `Questionnaire`, the value is always written. On an item, it is written when the item
+    has answers.
+  - When the expression returns multiple results for a single-valued element, only the first is
+    used.
+- **`sdc-questionnaire-extractAllocateId`**: allocates a `urn:uuid:` exposed as a FHIRPath
+  variable. One value is allocated on the `Questionnaire`, per group instance for a repeating
+  group, and per answer for a repeating question.
+
+**No-result behavior**: when a `definitionExtractValue` expression returns no results, nothing is
+written. When a `fullUrl` expression returns no results, a `urn:uuid:` is generated.
+
+##### Usage
+
+```kotlin
+if (DefinitionExtractionEngine.canExtract(questionnaire)) {
+    val bundle: Bundle = DefinitionExtractionEngine.extract(questionnaire, questionnaireResponse)
+    // post the bundle to your FHIR server
+}
+```
+
+**Behavior**
+
+- `DefinitionExtractionEngine.canExtract()` returns `true` when the `Questionnaire` or any of its
+  items declares a `definitionExtract`.
+- `DefinitionExtractionEngine.extract()` takes the Kotlin FHIR `dev.ohs.fhir.model.r4.Questionnaire`
+  model and is a synchronous, non-suspending function.
+- The returned `Bundle` contains one entry per extracted resource. Its `type` is `transaction`.
+  It has no entries when `DefinitionExtractionEngine.canExtract()` is `false`.
+- The resource type is taken from a core resource canonical, or from the element ids used with a
+  profile canonical. Otherwise it is taken from the optional `resolveProfileResourceType`
+  argument.
+- Profile StructureDefinitions are not read. Fixed values, pattern values, and slices defined by
+  a profile are not applied.
+
+**Errors**
+
+- `DefinitionExtractionEngine.extract()` throws `DataExtractionException` when
+  `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its
+  version, or `Questionnaire/{id}`, when a single-valued element receives multiple answers, when
+  a `definition` has no element id, or when two `definitionExtract` extensions in one scope share
+  a canonical.
+- A FHIRPath expression that fails to evaluate does not throw. The failure is logged and the
+  expression is treated as returning no results.
+- A `definitionExtractValue` that cannot be written, or a resource that cannot be built, does not
+  throw. The failure is logged and the value or resource is omitted.
+
+See the [SDC definition-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract)
+for the full model.
 
 ## Developer guide
 

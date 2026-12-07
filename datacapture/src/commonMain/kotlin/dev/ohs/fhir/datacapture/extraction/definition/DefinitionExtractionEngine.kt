@@ -64,7 +64,7 @@ object DefinitionExtractionEngine {
    *   or by `Questionnaire/{id}`). Other extraction errors are logged and skip only the affected
    *   resource or value.
    */
-  fun extractByDefinition(
+  fun extract(
     questionnaire: Questionnaire,
     questionnaireResponse: QuestionnaireResponse,
     resolveProfileResourceType: ((String) -> String?)? = null,

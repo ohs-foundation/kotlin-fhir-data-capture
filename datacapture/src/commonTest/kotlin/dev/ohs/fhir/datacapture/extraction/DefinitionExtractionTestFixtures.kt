@@ -47,7 +47,7 @@ internal fun extract(
   responseJson: String,
   resolveProfileResourceType: ((String) -> String?)? = null,
 ): Bundle =
-  DefinitionExtractionEngine.extractByDefinition(
+  DefinitionExtractionEngine.extract(
     questionnaire = json.decodeFromString<Questionnaire>(questionnaireJson),
     questionnaireResponse = json.decodeFromString<QuestionnaireResponse>(responseJson),
     resolveProfileResourceType = resolveProfileResourceType,
