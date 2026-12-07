@@ -127,16 +127,14 @@ internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
     )
   }
   val resourceType = elementId.substringBefore(".")
-  val pathSegments =
-    elementId
-      .substringAfter(".", missingDelimiterValue = "")
-      .split('.')
-      .filter { it.isNotBlank() }
-      .map(::normalizeDefinitionSegment)
+  val segments =
+    elementId.substringAfter(".", missingDelimiterValue = "").split('.').filter { it.isNotBlank() }
   return DefinitionPath(
     canonical = canonical,
     resourceType = resourceType,
-    pathSegments = pathSegments,
+    pathSegments = segments.map(::normalizeDefinitionSegment),
+    extensionSlice =
+      segments.firstOrNull { it.startsWith("extension:") || it.startsWith("modifierExtension:") },
   )
 }
 
@@ -146,8 +144,8 @@ internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
  *   `value[x]:quantity` both become `valueQuantity`.
  * - Any other slice name is dropped: `identifier:mrn` becomes `identifier`. Slice constraints such
  *   as fixed values come from the profile, which this extractor does not read. Extension slices
- *   (`extension:birthPlace`) are therefore unsupported: the extension url is not known, and the
- *   resource fails to materialize.
+ *   (`extension:birthPlace`) are therefore unsupported: the extension url is not known, so their
+ *   items and values are skipped, see [DefinitionPath.extensionSlice].
  * - A bare choice element loses its `[x]`: `value[x]` becomes `value`, and the concrete type is
  *   picked later from the value being written.
  */

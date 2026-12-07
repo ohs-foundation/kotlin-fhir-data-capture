@@ -388,7 +388,8 @@ for the full model, including cross-resource references via `sdc-questionnaire-e
 
 **No-result behavior**: when a `definitionExtractValue` expression returns no results, nothing is
 written. When a `fullUrl` expression returns no results, a `urn:uuid:` is generated. When an
-`ifModifiedSince` expression returns no results, the header is omitted.
+`ifModifiedSince` expression returns no results, the header is omitted. Otherwise it must return
+a timestamp with a time zone.
 
 ##### Usage
 
@@ -411,7 +412,8 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
   profile canonical. Otherwise it is taken from the optional `resolveProfileResourceType`
   argument.
 - Profile StructureDefinitions are not read. Fixed values, pattern values, and slices defined by
-  a profile are not applied.
+  a profile are not applied. An item or value mapped to an extension slice, such as
+  `Patient.extension:birthPlace`, is omitted.
 
 **Errors**
 

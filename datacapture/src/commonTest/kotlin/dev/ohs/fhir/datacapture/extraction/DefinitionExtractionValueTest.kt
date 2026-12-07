@@ -438,7 +438,9 @@ class DefinitionExtractionValueTest {
                 """
                 ${familyQuestion()},
                 ${question("typo", definition = core("Patient.brithDate"))},
-                ${question("other-type", definition = "$CORE_PATIENT#Person.name.given")}
+                ${question("other-type", definition = "$CORE_PATIENT#Person.name.given")},
+                ${question("wrong-value", definition = core("Patient.maritalStatus.coding"))},
+                ${question("slice", definition = core("Patient.extension:birthPlace.value[x]"))}
                 """,
               extensions =
                 """
@@ -454,6 +456,8 @@ class DefinitionExtractionValueTest {
               answered("family", string("Doe")),
               answered("typo", string("1980-01-02")),
               answered("other-type", string("Jane")),
+              answered("wrong-value", string("M")),
+              answered("slice", string("Nairobi")),
             )
           ),
         )

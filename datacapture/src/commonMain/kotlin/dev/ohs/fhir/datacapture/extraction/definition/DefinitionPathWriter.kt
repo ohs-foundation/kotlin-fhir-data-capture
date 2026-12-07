@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.tree.choiceNameOf
 import dev.ohs.fhir.datacapture.extraction.tree.fhirField
 
 /**
@@ -50,7 +51,8 @@ internal fun writeValuesToDefinitionPath(
       answersFor?.claimAnsweredSingleValueField(
         element = parent,
         fieldName = field.name,
-        choiceName = fullPath.last().takeIf { it != field.name },
+        choiceName =
+          fullPath.last().takeIf { it != field.name } ?: parent.descriptor.choiceNameOf(field.name),
         fullPath = fullPath,
       )
       listOf(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))

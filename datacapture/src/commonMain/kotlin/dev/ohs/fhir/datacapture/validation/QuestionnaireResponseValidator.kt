@@ -19,7 +19,6 @@ import dev.ohs.fhir.datacapture.XFhirQueryResolver
 import dev.ohs.fhir.datacapture.enablement.EnablementEvaluator
 import dev.ohs.fhir.datacapture.extensions.isNonRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.packRepeatedGroups
-import dev.ohs.fhir.datacapture.extraction.questionnaireMismatchOrNull
 import dev.ohs.fhir.datacapture.fhirpath.ExpressionEvaluator
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -60,8 +59,11 @@ object QuestionnaireResponseValidator {
     launchContextMap: Map<String, Resource>? = mapOf(),
     xFhirQueryResolver: XFhirQueryResolver? = null,
   ): Map<String, List<ValidationResult>> {
-    questionnaireMismatchOrNull(questionnaire, questionnaireResponse)?.let {
-      throw IllegalArgumentException(it)
+    require(
+      questionnaireResponse.questionnaire?.value == null ||
+        questionnaire.url?.value == questionnaireResponse.questionnaire?.value
+    ) {
+      "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire ${questionnaireResponse.questionnaire?.value})"
     }
 
     val enablementEvaluator =
@@ -213,8 +215,11 @@ object QuestionnaireResponseValidator {
     questionnaire: Questionnaire,
     questionnaireResponse: QuestionnaireResponse,
   ) {
-    questionnaireMismatchOrNull(questionnaire, questionnaireResponse)?.let {
-      throw IllegalArgumentException(it)
+    require(
+      questionnaireResponse.questionnaire?.value == null ||
+        questionnaire.url?.value == questionnaireResponse.questionnaire?.value
+    ) {
+      "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire ${questionnaireResponse.questionnaire?.value})"
     }
     checkQuestionnaireResponseItems(
       questionnaire.item,

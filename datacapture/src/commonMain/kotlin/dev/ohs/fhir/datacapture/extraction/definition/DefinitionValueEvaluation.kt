@@ -51,7 +51,7 @@ internal fun applyDefinitionExtractValueDirectives(
     val definition = config.definitionFor(resource.canonical) ?: return@forEach
     val definitionPath = definition.pathSegments
     try {
-      resource.requireResourceTypeOf(definition)
+      resource.requireWritable(definition)
       val rawValues =
         config.expression?.expression?.value?.let(scope::evaluate)
           ?: listOfNotNull(config.fixedValue?.elementValue)
@@ -175,4 +175,17 @@ internal class ExpressionScope(
         path = "definition extraction expression '$expression'",
       )
       ?.takeIf { it.isNotBlank() }
+
+  /**
+   * Evaluates [expression] to the `instant` required by `Bundle.entry.request.ifModifiedSince`.
+   * Null when it evaluates to nothing; fails like [evaluateToString], and when the result is not a
+   * timestamp with a time zone.
+   */
+  fun evaluateToInstant(expression: String): String? =
+    FhirPathService.toInstantValue(
+        values = evaluate(expression, failOnError = true),
+        path = "definition extraction expression '$expression'",
+      )
+      ?.value
+      ?.toString()
 }

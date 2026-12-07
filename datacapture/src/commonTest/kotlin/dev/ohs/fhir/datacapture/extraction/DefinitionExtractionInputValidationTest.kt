@@ -78,28 +78,33 @@ class DefinitionExtractionInputValidationTest {
         ),
       )
     }
-    // Also as different types of one choice element.
-    assertFailsWith<DataExtractionException> {
-      extract(
-        questionnaireJson(
-          observationGroup(
-            "obs",
-            """
-            ${question("text", definition = core("Observation.value[x]"))},
-            ${question("quantity", "quantity", core("Observation.valueQuantity"))}
-            """,
-          )
-        ),
-        responseJson(
-          responseGroup(
-            "obs",
-            answered("text", string("high")),
-            answered("quantity", "\"valueQuantity\": { \"value\": 72 }"),
-          )
-        ),
-      )
+    // Also as different types of one choice element, whether or not a definition names its type.
+    listOf("Observation.value[x]", "Observation.valueString").forEach { textDefinition ->
+      assertFailsWith<DataExtractionException>(textDefinition) {
+        extractTextAndQuantityValue(textDefinition)
+      }
     }
   }
+
+  private fun extractTextAndQuantityValue(textDefinition: String) =
+    extract(
+      questionnaireJson(
+        observationGroup(
+          "obs",
+          """
+            ${question("text", definition = core(textDefinition))},
+            ${question("quantity", "quantity", core("Observation.valueQuantity"))}
+            """,
+        )
+      ),
+      responseJson(
+        responseGroup(
+          "obs",
+          answered("text", string("high")),
+          answered("quantity", "\"valueQuantity\": { \"value\": 72 }"),
+        )
+      ),
+    )
 
   @Test
   fun failsWhenGroupMappedToSingularElementRepeats() {

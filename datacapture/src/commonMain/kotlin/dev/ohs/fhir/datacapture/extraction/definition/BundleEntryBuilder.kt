@@ -137,7 +137,7 @@ private fun buildRequestJson(
       put(key, JsonPrimitive(condition))
     }
   // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing".
-  definitionExtract.ifModifiedSinceExpression?.let(scope::evaluateToString)?.let {
+  definitionExtract.ifModifiedSinceExpression?.let(scope::evaluateToInstant)?.let {
     put("ifModifiedSince", JsonPrimitive(it))
   }
 }

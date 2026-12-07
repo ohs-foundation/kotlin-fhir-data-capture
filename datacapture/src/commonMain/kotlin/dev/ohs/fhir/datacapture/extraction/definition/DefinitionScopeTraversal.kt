@@ -113,7 +113,7 @@ private fun applyPairWithContent(
 ) {
   val allocateIds = inheritedAllocateIds + pair.allocatedIds
   val definitionPath = pair.definitionPathFor(resource.canonical)
-  definitionPath?.let(resource::requireResourceTypeOf)
+  definitionPath?.let(resource::requireWritable)
   if (definitionPath?.pathSegments?.isEmpty() == true && !pair.questionnaireItem.isGroup()) {
     throw InvalidExtractionInputException(
       "Question '${pair.questionnaireItem.linkId.value.orEmpty()}' has definition " +

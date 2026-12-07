@@ -66,6 +66,8 @@ internal data class DefinitionPath(
   val canonical: String,
   val resourceType: String,
   val pathSegments: List<String>,
+  /** The first extension slice on the path, e.g. `extension:birthPlace`; null when it has none. */
+  val extensionSlice: String? = null,
 )
 
 /**
@@ -138,7 +140,14 @@ internal class QuestionnaireItemResponsePair(
     hasContentForScope(canonical, insideNestedScope = false)
 
   private fun hasContentForScope(canonical: String, insideNestedScope: Boolean): Boolean {
-    val counts = if (insideNestedScope) hasContent && writesInto(canonical) else hasAnswerValue
+    val counts =
+      if (insideNestedScope) {
+        // A group's `definition` alone writes nothing, so only an answer or a value counts.
+        (hasAnswerValue && definitionPathFor(canonical) != null) ||
+          (hasContent && definitionExtractValues.any { it.definitionFor(canonical) != null })
+      } else {
+        hasAnswerValue
+      }
     if (counts) {
       return true
     }
@@ -152,13 +161,6 @@ internal class QuestionnaireItemResponsePair(
           )
       }
   }
-
-  /**
-   * True when this item's `definition` or one of its `definitionExtractValue`s is for [canonical].
-   */
-  private fun writesInto(canonical: String): Boolean =
-    definitionPathFor(canonical) != null ||
-      definitionExtractValues.any { it.definitionFor(canonical) != null }
 
   /**
    * True when this item declares its own `definitionExtract` for [canonical]. Such an item creates
@@ -187,15 +189,20 @@ internal class ScopeResource(
   private val answeredChoices = mutableMapOf<FhirElementNode, MutableSet<String>>()
 
   /**
-   * Checks that the element id of [definition] is for this resource's type.
+   * Checks that the element [definition] names can be written into this resource.
    *
-   * @throws IllegalArgumentException if it names another type, e.g. `Person.name.family` in a
-   *   definition for the Patient canonical. Its item or value is then skipped.
+   * @throws IllegalArgumentException if its element id names another resource type, e.g.
+   *   `Person.name.family` in a definition for the Patient canonical, or goes through an extension
+   *   slice, whose url is defined by a profile this extractor does not read. Its item or value is
+   *   then skipped.
    */
-  fun requireResourceTypeOf(definition: DefinitionPath) {
+  fun requireWritable(definition: DefinitionPath) {
     require(definition.resourceType == resourceType) {
       "Element id of resource type '${definition.resourceType}' cannot be written into a " +
         "$resourceType for '$canonical'."
+    }
+    require(definition.extensionSlice == null) {
+      "Extension slice '${definition.extensionSlice}' is not supported: its url is not known."
     }
   }
 
@@ -222,7 +229,7 @@ internal class ScopeResource(
   /**
    * Records that answers were written into the single-value field [fieldName] of [element]. For a
    * choice element, [fieldName] is the variant written (`valueQuantity`) and [choiceName] the
-   * element's name when the definition gave it (`value`, from `value[x]`).
+   * element's name (`value`).
    *
    * @throws InvalidExtractionInputException if answers of another item, or of another response item
    *   for the same item, already were, also as another variant of the same choice: together they

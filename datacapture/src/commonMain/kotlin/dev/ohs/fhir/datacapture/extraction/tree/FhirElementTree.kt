@@ -69,6 +69,79 @@ private fun SerialDescriptor.fieldAt(index: Int): FhirField {
   )
 }
 
+/** The FHIR data types a choice element (`value[x]`) can take, as they end its variant names. */
+private val CHOICE_TYPE_NAMES =
+  setOf(
+    "Base64Binary",
+    "Boolean",
+    "Canonical",
+    "Code",
+    "Date",
+    "DateTime",
+    "Decimal",
+    "Id",
+    "Instant",
+    "Integer",
+    "Markdown",
+    "Oid",
+    "PositiveInt",
+    "String",
+    "Time",
+    "UnsignedInt",
+    "Uri",
+    "Url",
+    "Uuid",
+    "Address",
+    "Age",
+    "Annotation",
+    "Attachment",
+    "CodeableConcept",
+    "Coding",
+    "ContactPoint",
+    "Count",
+    "Distance",
+    "Duration",
+    "HumanName",
+    "Identifier",
+    "Money",
+    "Period",
+    "Quantity",
+    "Range",
+    "Ratio",
+    "Reference",
+    "SampledData",
+    "Signature",
+    "Timing",
+    "ContactDetail",
+    "Contributor",
+    "DataRequirement",
+    "Expression",
+    "ParameterDefinition",
+    "RelatedArtifact",
+    "TriggerDefinition",
+    "UsageContext",
+    "Dosage",
+    "Meta",
+  )
+
+/**
+ * The choice element that field [fieldName] of this element is a variant of: `value` for
+ * `valueQuantity`. Null for a field that is not a choice variant. The descriptor does not mark
+ * choices, so one is recognized by at least two fields naming the same element with a data type.
+ */
+internal fun SerialDescriptor.choiceNameOf(fieldName: String): String? =
+  fieldName.indices
+    .filter { it > 0 && fieldName[it].isUpperCase() }
+    .map { fieldName.take(it) }
+    .firstOrNull { choiceName ->
+      getElementIndex(choiceName) == CompositeDecoder.UNKNOWN_NAME &&
+        fieldName.removePrefix(choiceName) in CHOICE_TYPE_NAMES &&
+        (0 until elementsCount).count {
+          val name = getElementName(it)
+          name.isVariantOf(choiceName) && name.removePrefix(choiceName) in CHOICE_TYPE_NAMES
+        } >= 2
+    }
+
 private fun String.isVariantOf(name: String) =
   length > name.length && startsWith(name) && this[name.length].isUpperCase()
 

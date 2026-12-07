@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
+import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
 import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -61,7 +62,7 @@ internal fun alignQuestionnaireItemsWithResponseItems(
 
       else ->
         matchingResponseItems.map { responseItem ->
-          instancePair(questionnaireItem, responseItem, responseItem.answer.flatMap { it.item })
+          instancePair(questionnaireItem, responseItem, responseItem.itemsUnderAnswers())
         }
     }
   }

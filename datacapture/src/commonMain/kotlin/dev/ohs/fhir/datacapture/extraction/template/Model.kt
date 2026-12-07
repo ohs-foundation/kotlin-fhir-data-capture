@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
+import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
 import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
@@ -157,7 +158,7 @@ internal fun Questionnaire.Item.toExtractionContexts(
         listOf(
           ItemExtractionContext(
             baseContext = responseItem,
-            childResponseItems = responseItem.answer.flatMap { it.item },
+            childResponseItems = responseItem.itemsUnderAnswers(),
           )
         )
     }

@@ -111,7 +111,13 @@ internal object FhirPathService {
     variables: Map<String, Any?> = emptyMap(),
   ): List<Any> =
     runCatching { evaluateOrThrow(expression, resource, variables) }
-      .onFailure { throwable -> Logger.e(throwable.message.orEmpty(), throwable.cause) }
+      .onFailure { throwable ->
+        val cause = (throwable as? DataExtractionException)?.cause ?: throwable
+        Logger.e(
+          "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
+          cause,
+        )
+      }
       .getOrElse { emptyList() }
 
   /**
@@ -352,6 +358,8 @@ internal object FhirPathService {
       is Canonical,
       is Code,
       is Markdown,
+      is Instant,
+      is UnsignedInt,
       is Id,
       is Oid,
       is Uuid -> convertToString(listOf(firstValue))

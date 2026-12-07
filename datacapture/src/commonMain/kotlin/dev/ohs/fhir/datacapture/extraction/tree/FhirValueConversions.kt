@@ -29,6 +29,8 @@ import dev.ohs.fhir.model.r4.Reference
 import dev.ohs.fhir.model.r4.String as FhirString
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -112,6 +114,13 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
     // E.g. an integer answer for `Identifier.value`: a string element takes a JSON string.
     return JsonPrimitive(encoded.content)
   }
+  if (target.kind == StructureKind.CLASS && encoded !is JsonNull) {
+    // Fail here, where only this value is skipped, not when the whole resource is decoded.
+    val unknownField = (encoded as? JsonObject)?.keys?.firstOrNull { !target.hasField(it) }
+    require(encoded is JsonObject && unknownField == null) {
+      "Cannot write ${value::class.simpleName} into element '${target.serialName}'."
+    }
+  }
   if (target.kind !is PrimitiveKind || encoded !is JsonObject) {
     return encoded
   }
@@ -134,3 +143,6 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
 
 private fun encode(value: Any, target: SerialDescriptor): JsonElement =
   FhirPathService.toJsonElement(value, path = target.serialName)
+
+private fun SerialDescriptor.hasField(name: String): Boolean =
+  getElementIndex(name) != CompositeDecoder.UNKNOWN_NAME
