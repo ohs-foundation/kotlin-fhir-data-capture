@@ -426,8 +426,11 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 - A `definitionExtract` expression that fails to evaluate, or an `ifNoneMatch`, `ifMatch`, or
   `ifNoneExist` expression that returns no results, does not throw. The failure is logged and the
   resource is omitted, so that a conditional request is not sent without its condition.
-- A `definitionExtractValue` that cannot be written, or a resource that cannot be built, does not
-  throw. The failure is logged and the value or resource is omitted.
+- An item or `definitionExtractValue` that cannot be written, for example because its `definition`
+  names an element that does not exist, does not throw. The failure is logged and the item, with
+  the items below it, or the value is omitted.
+- A resource that cannot be built does not throw. The failure is logged and the resource is
+  omitted.
 
 See the [SDC definition-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract)
 for the full model.

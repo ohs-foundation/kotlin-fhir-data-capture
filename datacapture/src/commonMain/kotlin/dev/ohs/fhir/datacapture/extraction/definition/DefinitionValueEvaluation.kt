@@ -20,7 +20,7 @@ import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
-import dev.ohs.fhir.datacapture.fhirpath.referencesEnvironmentVariable
+import dev.ohs.fhir.datacapture.fhirpath.environmentVariableReferenceCheck
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Questionnaire
 
@@ -48,8 +48,10 @@ internal fun applyDefinitionExtractValueDirectives(
   val siblingAnchors = mutableListOf<AnchorContext>()
   val writtenPaths = mutableSetOf<Pair<AnchorContext, List<String>>>()
   directives.forEach { config ->
-    val definitionPath = config.definitionFor(resource.canonical)?.pathSegments ?: return@forEach
+    val definition = config.definitionFor(resource.canonical) ?: return@forEach
+    val definitionPath = definition.pathSegments
     try {
+      resource.requireResourceTypeOf(definition)
       val rawValues =
         config.expression?.expression?.value?.let(scope::evaluate)
           ?: listOfNotNull(config.fixedValue?.elementValue)
@@ -127,9 +129,12 @@ internal class ExpressionScope(
    */
   fun evaluate(expression: String): List<Any> = evaluate(expression, failOnError = false)
 
+  private val answerIdReferenceChecks: List<(String) -> Boolean> by lazy {
+    answerAllocateIds.flatMap { it.keys }.distinct().map(::environmentVariableReferenceCheck)
+  }
+
   private fun evaluate(expression: String, failOnError: Boolean): List<Any> {
-    val usesAnswerId =
-      answerAllocateIds.any { ids -> ids.keys.any { expression.referencesEnvironmentVariable(it) } }
+    val usesAnswerId = answerIdReferenceChecks.any { it(expression) }
     return if (usesAnswerId) {
       answerAllocateIds.flatMap { evaluate(expression, allocateIds + it, failOnError) }
     } else {

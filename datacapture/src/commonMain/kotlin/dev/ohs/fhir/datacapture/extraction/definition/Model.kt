@@ -176,10 +176,28 @@ internal class ExtractionInputs(
 )
 
 /** The resource built for one `definitionExtract` scope: its canonical and its root node. */
-internal class ScopeResource(val canonical: String, val root: AnchorContext) {
+internal class ScopeResource(
+  val canonical: String,
+  val resourceType: String,
+  val root: AnchorContext,
+) {
   private val groupInstancesByElement =
     mutableMapOf<FhirElementNode, MutableMap<String, QuestionnaireItemResponsePair>>()
-  private val answeredSingleValueFields = mutableSetOf<Pair<FhirElementNode, String>>()
+  private val answeredSingleValueFields = mutableMapOf<FhirElementNode, MutableSet<String>>()
+  private val answeredChoices = mutableMapOf<FhirElementNode, MutableSet<String>>()
+
+  /**
+   * Checks that the element id of [definition] is for this resource's type.
+   *
+   * @throws IllegalArgumentException if it names another type, e.g. `Person.name.family` in a
+   *   definition for the Patient canonical. Its item or value is then skipped.
+   */
+  fun requireResourceTypeOf(definition: DefinitionPath) {
+    require(definition.resourceType == resourceType) {
+      "Element id of resource type '${definition.resourceType}' cannot be written into a " +
+        "$resourceType for '$canonical'."
+    }
+  }
 
   /**
    * Records that the group instance [pair] is written into the element at [anchor], which its
@@ -202,25 +220,40 @@ internal class ScopeResource(val canonical: String, val root: AnchorContext) {
   }
 
   /**
-   * Records that answers were written into the single-value field [fieldName] of [element].
+   * Records that answers were written into the single-value field [fieldName] of [element]. For a
+   * choice element, [fieldName] is the variant written (`valueQuantity`) and [choiceName] the
+   * element's name when the definition gave it (`value`, from `value[x]`).
    *
    * @throws InvalidExtractionInputException if answers of another item, or of another response item
-   *   for the same item, already were: together they are several answers for a single-value
-   *   element.
+   *   for the same item, already were, also as another variant of the same choice: together they
+   *   are several answers for a single-value element.
    */
   fun claimAnsweredSingleValueField(
     element: FhirElementNode,
     fieldName: String,
+    choiceName: String?,
     fullPath: List<String>,
   ) {
-    if (!answeredSingleValueFields.add(element to fieldName)) {
+    val fields = answeredSingleValueFields.getOrPut(element) { mutableSetOf() }
+    val choices = answeredChoices.getOrPut(element) { mutableSetOf() }
+    val isRepeated =
+      fieldName in fields ||
+        choices.any { fieldName.isChoiceVariantOf(it) } ||
+        (choiceName != null && fields.any { it.isChoiceVariantOf(choiceName) })
+    if (isRepeated) {
       throw InvalidExtractionInputException(
         "Element '${fullPath.joinToString(".")}' holds a single value but received answers from " +
           "several items."
       )
     }
+    fields += fieldName
+    choiceName?.let { choices += it }
   }
 }
+
+/** True when this field name is a variant of the choice element [choiceName]: `valueQuantity`. */
+private fun String.isChoiceVariantOf(choiceName: String): Boolean =
+  length > choiceName.length && startsWith(choiceName) && this[choiceName.length].isUpperCase()
 
 /**
  * Tracks the current write location inside the resource being built for one extraction scope.

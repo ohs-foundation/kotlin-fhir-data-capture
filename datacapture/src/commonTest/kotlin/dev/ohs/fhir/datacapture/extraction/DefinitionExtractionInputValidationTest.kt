@@ -78,6 +78,27 @@ class DefinitionExtractionInputValidationTest {
         ),
       )
     }
+    // Also as different types of one choice element.
+    assertFailsWith<DataExtractionException> {
+      extract(
+        questionnaireJson(
+          observationGroup(
+            "obs",
+            """
+            ${question("text", definition = core("Observation.value[x]"))},
+            ${question("quantity", "quantity", core("Observation.valueQuantity"))}
+            """,
+          )
+        ),
+        responseJson(
+          responseGroup(
+            "obs",
+            answered("text", string("high")),
+            answered("quantity", "\"valueQuantity\": { \"value\": 72 }"),
+          )
+        ),
+      )
+    }
   }
 
   @Test
@@ -223,9 +244,7 @@ class DefinitionExtractionInputValidationTest {
 
   @Test
   fun acceptsResponseReferencingQuestionnaireWithUrlById() {
-    listOf("Questionnaire/intake", "https://ohs.dev/fhir/Questionnaire/intake").forEach {
-      assertEquals(1, extractFamilyNameById(QUESTIONNAIRE_URL, it).size, it)
-    }
+    assertEquals(1, extractFamilyNameById(QUESTIONNAIRE_URL, "Questionnaire/intake").size)
   }
 
   @Test
@@ -235,6 +254,11 @@ class DefinitionExtractionInputValidationTest {
     }
     assertFailsWith<DataExtractionException> {
       extractFamilyNameById(url = null, "https://ohs.dev/fhir/forms/other")
+    }
+    // An absolute URL is compared with the Questionnaire's canonical URL only, even when it ends in
+    // the Questionnaire's id.
+    assertFailsWith<DataExtractionException> {
+      extractFamilyNameById(QUESTIONNAIRE_URL, "https://other.org/fhir/Questionnaire/intake")
     }
   }
 

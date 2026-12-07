@@ -429,25 +429,38 @@ class DefinitionExtractionValueTest {
     fixedDefinitionExtractValue(core(elementId), valueJson)
 
   @Test
-  fun skipsOnlyTheDefinitionExtractValueThatCannotBeWritten() {
+  fun skipsOnlyTheItemOrDefinitionExtractValueThatCannotBeWritten() {
     val patient =
       extract(
           questionnaireJson(
             patientGroup(
+              items =
+                """
+                ${familyQuestion()},
+                ${question("typo", definition = core("Patient.brithDate"))},
+                ${question("other-type", definition = "$CORE_PATIENT#Person.name.given")}
+                """,
               extensions =
                 """
                 ${definitionExtractValue(core("Patient.noSuchElement"), "'x'")},
                 ${definitionExtractValue(core("Patient.name.given"), "item.where(")},
                 ${fixed("Patient.active", "\"valueBoolean\": true")}
-                """
+                """,
             )
           ),
-          responseJson(responseGroup("patient", answered("family", string("Doe")))),
+          responseJson(
+            responseGroup(
+              "patient",
+              answered("family", string("Doe")),
+              answered("typo", string("1980-01-02")),
+              answered("other-type", string("Jane")),
+            )
+          ),
         )
         .singleResource<Patient>()
 
     // SDC: log the error and continue; the rest of the resource is still extracted.
-    assertEquals(listOf("Doe"), patient.name.families)
+    assertEquals(listOf("Doe" to emptyList()), patient.name.map { it.family?.value to it.given })
     assertEquals(true, patient.active?.value)
   }
 }

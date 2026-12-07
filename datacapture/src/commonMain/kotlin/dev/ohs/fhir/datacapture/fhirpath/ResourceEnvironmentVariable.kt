@@ -32,9 +32,14 @@ private fun environmentVariableRegex(name: String): Regex {
 
 private val resourceEnvironmentVariableRegex = environmentVariableRegex("resource")
 
-/** True when this FHIRPath expression uses the environment variable [name]. */
-internal fun String.referencesEnvironmentVariable(name: String): Boolean =
-  environmentVariableRegex(name).findAll(this).any { it.value.startsWith('%') }
+/**
+ * A check of whether a FHIRPath expression uses the environment variable [name]. Compiles its
+ * pattern once, so keep the check when testing several expressions.
+ */
+internal fun environmentVariableReferenceCheck(name: String): (String) -> Boolean {
+  val regex = environmentVariableRegex(name)
+  return { expression -> regex.findAll(expression).any { it.value.startsWith('%') } }
+}
 
 /** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
 internal const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"

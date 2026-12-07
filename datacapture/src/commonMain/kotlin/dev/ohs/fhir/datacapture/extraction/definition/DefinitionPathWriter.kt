@@ -47,7 +47,12 @@ internal fun writeValuesToDefinitionPath(
     if (field.isList) {
       rawValues
     } else {
-      answersFor?.claimAnsweredSingleValueField(parent, field.name, fullPath)
+      answersFor?.claimAnsweredSingleValueField(
+        element = parent,
+        fieldName = field.name,
+        choiceName = fullPath.last().takeIf { it != field.name },
+        fullPath = fullPath,
+      )
       listOf(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))
     }
   parent.write(field, values)

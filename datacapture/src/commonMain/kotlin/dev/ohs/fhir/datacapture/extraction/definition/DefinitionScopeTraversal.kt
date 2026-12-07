@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
@@ -73,6 +74,11 @@ private fun extractEntriesForScopeInstance(
  * populate the matching StructureDefinition path. Group items act as anchors for repeated
  * backbone/collection elements so descendant answers land in the same extracted object instance, as
  * described by the SDC parent/child matching rules.
+ *
+ * An item that cannot be written, e.g. because its `definition` names an element that does not
+ * exist, is logged and skipped with the items below it; the rest of the resource is still
+ * extracted. Dropping the whole resource would leave references to it from other resources of the
+ * Bundle dangling.
  */
 internal fun applyQuestionnairePairToDefinitionScope(
   pair: QuestionnaireItemResponsePair,
@@ -84,9 +90,30 @@ internal fun applyQuestionnairePairToDefinitionScope(
   if (!pair.hasContent) {
     return
   }
+  try {
+    applyPairWithContent(pair, resource, inputs, inheritedAllocateIds, parentAnchor)
+  } catch (exception: InvalidExtractionInputException) {
+    throw exception
+  } catch (exception: Exception) {
+    // SDC: log the error and continue as if the item produced no data.
+    Logger.w(
+      "Skipping item '${pair.questionnaireItem.linkId.value.orEmpty()}' in definition-based " +
+        "extraction because it could not be written.",
+      exception,
+    )
+  }
+}
 
+private fun applyPairWithContent(
+  pair: QuestionnaireItemResponsePair,
+  resource: ScopeResource,
+  inputs: ExtractionInputs,
+  inheritedAllocateIds: Map<String, String>,
+  parentAnchor: AnchorContext,
+) {
   val allocateIds = inheritedAllocateIds + pair.allocatedIds
   val definitionPath = pair.definitionPathFor(resource.canonical)
+  definitionPath?.let(resource::requireResourceTypeOf)
   if (definitionPath?.pathSegments?.isEmpty() == true && !pair.questionnaireItem.isGroup()) {
     throw InvalidExtractionInputException(
       "Question '${pair.questionnaireItem.linkId.value.orEmpty()}' has definition " +

@@ -66,6 +66,7 @@ internal fun extractBundleEntryForDefinitionScope(
   val resource =
     ScopeResource(
       canonical = definitionExtract.definition,
+      resourceType = resourceType,
       root = AnchorContext(path = emptyList(), node = resourceNode),
     )
 

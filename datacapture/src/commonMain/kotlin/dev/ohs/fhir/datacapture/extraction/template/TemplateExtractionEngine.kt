@@ -85,7 +85,7 @@ object TemplateExtractionEngine {
       Logger.w(
         "The Questionnaire does not declare template-based extraction. Returning an empty transaction bundle."
       )
-      return Bundle(type = Enumeration(value = Bundle.BundleType.Transaction))
+      return Bundle(type = questionnaire.extractedBundleType())
     }
 
     val missingTemplateReferences = questionnaire.missingTemplateReferences()
@@ -131,6 +131,11 @@ object TemplateExtractionEngine {
       )
     } catch (exception: DataExtractionException) {
       throw exception
+    } catch (exception: Exception) {
+      throw DataExtractionException(
+        "Template-based extraction failed: ${exception.message ?: "Unknown error"}",
+        exception,
+      )
     }
   }
 

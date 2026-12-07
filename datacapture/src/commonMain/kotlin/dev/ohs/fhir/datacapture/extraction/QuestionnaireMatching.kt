@@ -41,9 +41,12 @@ internal fun requireMatchingQuestionnaire(
  *
  * A response without a `questionnaire` is for any Questionnaire. Otherwise it must refer to the
  * Questionnaire by its canonical URL, optionally with a `|version` that matches when both state
- * one, or by its id (`Questionnaire/123` or `https://server/fhir/Questionnaire/123`). A reference
- * that cannot be compared, because the Questionnaire has no id, or neither a URL nor an id, is
- * accepted.
+ * one, or by its id with a relative reference (`Questionnaire/123`).
+ *
+ * An absolute URL is only ever compared with the Questionnaire's canonical URL when it has one:
+ * `https://server/fhir/Questionnaire/123` cannot be told apart from another Questionnaire's
+ * canonical URL, so it is matched by id only for a Questionnaire without a URL. A reference that
+ * cannot be compared, because the Questionnaire has no id, or neither a URL nor an id, is accepted.
  */
 internal fun questionnaireMismatchOrNull(
   questionnaire: Questionnaire,
@@ -62,18 +65,22 @@ internal fun questionnaireMismatchOrNull(
       responseVersion == questionnaireVersion
   val responseUrl = responseCanonical.canonicalUrl
   val responseQuestionnaireId = responseUrl.questionnaireReferenceId
+  val isRelativeReference = responseUrl.startsWith("Questionnaire/")
   val urlMatches =
     when {
       questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
 
+      // A relative reference names an id; without one on the Questionnaire it cannot be compared.
+      isRelativeReference -> questionnaireId == null || responseQuestionnaireId == questionnaireId
+
+      // An absolute URL that is not the Questionnaire's canonical URL.
+      questionnaireUrl != null -> false
+
       responseQuestionnaireId != null && questionnaireId != null ->
         responseQuestionnaireId == questionnaireId
 
-      // A relative reference names an id, and the Questionnaire has none to compare it with.
-      responseUrl.startsWith("Questionnaire/") -> true
-
       // An absolute URL can be compared unless the Questionnaire has neither a URL nor an id.
-      else -> questionnaireUrl == null && questionnaireId == null
+      else -> questionnaireId == null
     }
   if (urlMatches && versionMatches) {
     return null
