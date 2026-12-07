@@ -46,18 +46,18 @@ internal fun requireMatchingQuestionnaire(
   // `https://server/fhir/Questionnaire/123` is compared by id only when the Questionnaire has no
   // canonical URL, since it cannot be told apart from another Questionnaire's canonical URL.
   val responseUrl = responseCanonical.canonicalUrl
-  val responseQuestionnaireId = responseUrl.questionnaireReferenceId
+  val responseQuestionnaireId =
+    responseUrl.questionnaireReferenceId.takeIf {
+      questionnaireUrl == null || responseUrl.startsWith("Questionnaire/")
+    }
   val questionnaireId = questionnaire.id
   val urlMatches =
     when {
       questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
 
-      responseQuestionnaireId != null &&
-        questionnaireId != null &&
-        (questionnaireUrl == null || responseUrl.startsWith("Questionnaire/")) ->
-        responseQuestionnaireId == questionnaireId
+      questionnaireId != null -> responseQuestionnaireId == questionnaireId
 
-      // Without a URL or a comparable id there is nothing to tell the two apart by.
+      // A Questionnaire without a URL or an id has nothing to tell the two apart by.
       else -> questionnaireUrl == null
     }
   if (!(urlMatches && versionMatches)) {

@@ -17,13 +17,13 @@ package dev.ohs.fhir.datacapture.extraction.tree
 
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.fhirTypeNameOrNull
 import dev.ohs.fhir.fhirpath.types.FhirPathDate
 import dev.ohs.fhir.fhirpath.types.FhirPathDateTime
 import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.fhirpath.types.FhirPathQuantity
 import dev.ohs.fhir.fhirpath.types.FhirPathTime
 import dev.ohs.fhir.model.r4.Coding
-import dev.ohs.fhir.model.r4.Element
 import dev.ohs.fhir.model.r4.Quantity
 import dev.ohs.fhir.model.r4.Reference
 import dev.ohs.fhir.model.r4.String as FhirString
@@ -74,10 +74,7 @@ private fun fhirTypeName(value: Any): String =
 
     is FhirPathQuantity -> "Quantity"
 
-    // FHIR model classes carry their FHIR type names.
-    is Element -> value::class.simpleName
-
-    else -> null
+    else -> fhirTypeNameOrNull(value)
   } ?: throw IllegalArgumentException("Unsupported choice value type ${value::class}")
 
 /**

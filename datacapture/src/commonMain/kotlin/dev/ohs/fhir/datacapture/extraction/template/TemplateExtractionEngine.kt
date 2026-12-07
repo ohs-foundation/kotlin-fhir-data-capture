@@ -33,7 +33,6 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.Resource
 import dev.ohs.fhir.model.r4.String as FhirString
 import dev.ohs.fhir.model.r4.Uri
-import kotlin.uuid.ExperimentalUuidApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -367,7 +366,6 @@ object TemplateExtractionEngine {
   private fun evaluateExpression(expression: String, scope: TemplateEvaluationScope): List<Any> =
     scope.evaluateFhirPath(expression)
 
-  @OptIn(ExperimentalUuidApi::class)
   private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =
     variableNames.associateWith { generateAllocatedFullUrl() }
 }

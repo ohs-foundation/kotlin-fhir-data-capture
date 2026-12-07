@@ -110,7 +110,7 @@ internal object FhirPathService {
     resource: Any,
     variables: Map<String, Any?> = emptyMap(),
   ): List<Any> =
-    runCatching { r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList() }
+    runCatching { evaluateOrThrow(expression, resource, variables) }
       .onFailure { throwable ->
         Logger.e(
           "Failed to evaluate FHIRPath expression '$expression': ${throwable.message ?: "Unknown error"}",
@@ -118,6 +118,16 @@ internal object FhirPathService {
         )
       }
       .getOrElse { emptyList() }
+
+  /**
+   * Evaluates the [expression] like [evaluate], but lets an evaluation failure propagate, for
+   * callers that must tell a failed expression apart from one that returns nothing.
+   */
+  fun evaluateOrThrow(
+    expression: String,
+    resource: Any,
+    variables: Map<String, Any?> = emptyMap(),
+  ): List<Any> = r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList()
 
   /** Converts the FHIRPath evaluation [result] to a boolean. */
   fun convertToBoolean(result: List<Any>): Boolean {
@@ -425,6 +435,8 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
 
     is FhirPathDecimal -> JsonPrimitive(value.asBigDecimal().toPlainString())
 
+    is BigDecimal -> JsonPrimitive(value.toPlainString())
+
     is FhirPathDate,
     is FhirPathDateTime,
     is FhirPathTime -> JsonPrimitive(convertToString(listOf(value)))
@@ -537,5 +549,65 @@ private fun structuredJsonElementOrNull(json: Json, value: Any): JsonElement? =
     is TriggerDefinition -> json.encodeToJsonElement(TriggerDefinition.serializer(), value)
     is UsageContext -> json.encodeToJsonElement(UsageContext.serializer(), value)
     is Resource -> json.encodeToJsonElement(Resource.serializer(), value)
+    else -> null
+  }
+
+/**
+ * The FHIR type name of a Kotlin FHIR data type [value], e.g. `Quantity` or `DateTime`; null for
+ * any other value. Stated explicitly rather than read from the class name, which a minifier such as
+ * R8 renames.
+ */
+internal fun fhirTypeNameOrNull(value: Any): String? =
+  when (value) {
+    is FhirString -> "String"
+    is FhirBoolean -> "Boolean"
+    is Integer -> "Integer"
+    is PositiveInt -> "PositiveInt"
+    is UnsignedInt -> "UnsignedInt"
+    is Decimal -> "Decimal"
+    is Date -> "Date"
+    is DateTime -> "DateTime"
+    is Time -> "Time"
+    is Instant -> "Instant"
+    is Uri -> "Uri"
+    is Url -> "Url"
+    is Canonical -> "Canonical"
+    is Code -> "Code"
+    is Markdown -> "Markdown"
+    is Id -> "Id"
+    is Oid -> "Oid"
+    is Uuid -> "Uuid"
+    is Base64Binary -> "Base64Binary"
+    is Quantity -> "Quantity"
+    is Coding -> "Coding"
+    is CodeableConcept -> "CodeableConcept"
+    is Reference -> "Reference"
+    is Attachment -> "Attachment"
+    is Identifier -> "Identifier"
+    is HumanName -> "HumanName"
+    is Address -> "Address"
+    is ContactPoint -> "ContactPoint"
+    is Period -> "Period"
+    is Annotation -> "Annotation"
+    is Age -> "Age"
+    is Count -> "Count"
+    is Distance -> "Distance"
+    is Duration -> "Duration"
+    is Money -> "Money"
+    is Range -> "Range"
+    is Ratio -> "Ratio"
+    is SampledData -> "SampledData"
+    is Signature -> "Signature"
+    is Timing -> "Timing"
+    is Meta -> "Meta"
+    is Dosage -> "Dosage"
+    is ContactDetail -> "ContactDetail"
+    is Contributor -> "Contributor"
+    is DataRequirement -> "DataRequirement"
+    is Expression -> "Expression"
+    is ParameterDefinition -> "ParameterDefinition"
+    is RelatedArtifact -> "RelatedArtifact"
+    is TriggerDefinition -> "TriggerDefinition"
+    is UsageContext -> "UsageContext"
     else -> null
   }

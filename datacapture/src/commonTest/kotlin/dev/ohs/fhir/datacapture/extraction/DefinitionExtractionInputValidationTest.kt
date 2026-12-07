@@ -88,6 +88,18 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun failsWhenQuestionDefinitionNamesTheResource() {
+    assertFailsWith<DataExtractionException> {
+      extract(
+        questionnaireJson(
+          patientGroup(items = question("family", definition = "$CORE_PATIENT#Patient"))
+        ),
+        responseJson(responseGroup("patient", answered("family", string("Doe")))),
+      )
+    }
+  }
+
+  @Test
   fun failsWhenItemDefinitionHasNoElementPath() {
     val exception =
       assertFailsWith<DataExtractionException> {
@@ -194,6 +206,9 @@ class DefinitionExtractionInputValidationTest {
   fun failsForResponseReferencingAnotherQuestionnaireId() {
     listOf(null, QUESTIONNAIRE_URL).forEach { url ->
       assertFailsWith<DataExtractionException> { extractFamilyNameById(url, "Questionnaire/other") }
+    }
+    assertFailsWith<DataExtractionException> {
+      extractFamilyNameById(url = null, "https://ohs.dev/fhir/forms/other")
     }
   }
 

@@ -16,6 +16,7 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.elementValue
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
 
 /**
@@ -86,6 +87,13 @@ internal fun applyQuestionnairePairToDefinitionScope(
 
   val allocateIds = inheritedAllocateIds + pair.allocatedIds
   val definitionPath = pair.definitionPathFor(resource.canonical)
+  if (definitionPath?.pathSegments?.isEmpty() == true && !pair.questionnaireItem.isGroup()) {
+    throw InvalidExtractionInputException(
+      "Question '${pair.questionnaireItem.linkId.value.orEmpty()}' has definition " +
+        "'${pair.questionnaireItem.definition?.value}', which names a resource and not one of its " +
+        "elements."
+    )
+  }
   val anchorPath =
     definitionPath?.let { computeItemAnchorPath(pair.questionnaireItem, it.pathSegments) }
   // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate` inside

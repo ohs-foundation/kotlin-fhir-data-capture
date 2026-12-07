@@ -124,36 +124,48 @@ internal class ExpressionScope(
    * FHIRPath engine (fhir-path 1.0.0-beta06) binds a list variable as a single item instead of a
    * collection, so the ids cannot be passed as one collection-valued variable.
    */
-  fun evaluate(expression: String): List<Any> {
+  fun evaluate(expression: String): List<Any> = evaluate(expression, failOnError = false)
+
+  private fun evaluate(expression: String, failOnError: Boolean): List<Any> {
     val usesAnswerId =
       answerAllocateIds.any { ids -> ids.keys.any { expression.referencesVariable(it) } }
     return if (usesAnswerId) {
-      answerAllocateIds.flatMap { evaluate(expression, allocateIds + it) }
+      answerAllocateIds.flatMap { evaluate(expression, allocateIds + it, failOnError) }
     } else {
-      evaluate(expression, allocateIds)
+      evaluate(expression, allocateIds, failOnError)
     }
   }
 
-  private fun evaluate(expression: String, allocateIds: Map<String, String>): List<Any> =
-    FhirPathService.evaluate(
-      expression = expression.replaceResourceEnvironmentVariable(),
-      resource = base,
-      variables =
-        buildMap {
-          put(QUESTIONNAIRE_RESPONSE_VARIABLE, inputs.questionnaireResponse)
-          put("questionnaire", inputs.questionnaire)
-          questionnaireItem?.let { put("qItem", it) }
-          putAll(allocateIds)
-        },
-    )
+  private fun evaluate(
+    expression: String,
+    allocateIds: Map<String, String>,
+    failOnError: Boolean,
+  ): List<Any> {
+    val rewritten = expression.replaceResourceEnvironmentVariable()
+    val variables = buildMap {
+      put(QUESTIONNAIRE_RESPONSE_VARIABLE, inputs.questionnaireResponse)
+      put("questionnaire", inputs.questionnaire)
+      questionnaireItem?.let { put("qItem", it) }
+      putAll(allocateIds)
+    }
+    return if (failOnError) {
+      FhirPathService.evaluateOrThrow(rewritten, base, variables)
+    } else {
+      FhirPathService.evaluate(rewritten, base, variables)
+    }
+  }
 
   /**
    * Evaluates [expression] to the singular string required by `Bundle.entry` metadata such as
    * `fullUrl` and `ifNoneExist`. Null when it evaluates to nothing or to a blank string.
+   *
+   * Unlike [evaluate], an expression that fails to evaluate throws, so its entry is skipped:
+   * leaving out a failed `ifNoneExist` or `ifMatch` would turn a conditional request into an
+   * unconditional one, and replacing a failed `fullUrl` would break the references to it.
    */
   fun evaluateToString(expression: String): String? =
     FhirPathService.toStringValue(
-        values = evaluate(expression),
+        values = evaluate(expression, failOnError = true),
         path = "definition extraction expression '$expression'",
       )
       ?.takeIf { it.isNotBlank() }

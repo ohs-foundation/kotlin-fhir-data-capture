@@ -417,10 +417,12 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 - `DefinitionExtractionEngine.extract()` throws `DataExtractionException` when
   `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its version,
   or `Questionnaire/{id}`, when a single-valued element receives multiple answers or multiple
-  instances of a group, when a `definition` has no element id, or when two `definitionExtract`
-  extensions in one scope share a canonical.
-- A FHIRPath expression that fails to evaluate does not throw. The failure is logged and the
-  expression is treated as returning no results.
+  instances of a group, when a `definition` has no element id or a question's `definition` names
+  only the resource, or when two `definitionExtract` extensions in one scope share a canonical.
+- A `definitionExtractValue` expression that fails to evaluate does not throw. The failure is logged
+  and the expression is treated as returning no results.
+- A `definitionExtract` expression that fails to evaluate does not throw. The failure is logged and
+  the resource is omitted, so that a conditional request is not sent without its condition.
 - A `definitionExtractValue` that cannot be written, or a resource that cannot be built, does not
   throw. The failure is logged and the value or resource is omitted.
 

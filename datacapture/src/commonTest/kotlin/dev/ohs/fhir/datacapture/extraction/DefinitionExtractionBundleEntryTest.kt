@@ -334,4 +334,30 @@ class DefinitionExtractionBundleEntryTest {
     assertEquals("W/1", request?.ifMatch?.value)
     assertEquals("family=Doe", request?.ifNoneExist?.value)
   }
+
+  @Test
+  fun skipsEntryWhoseConditionalRequestExpressionFails() {
+    val bundle =
+      extract(
+        questionnaireJson(
+          """
+          ${group(
+            "broken",
+            familyQuestion("broken-family"),
+            extensions = definitionExtract(CORE_PATIENT, "ifNoneExist" to "'family=' + item.where("),
+          )},
+          ${patientGroup()}
+          """
+        ),
+        responseJson(
+          """
+          ${responseGroup("broken", answered("broken-family", string("Broken")))},
+          ${responseGroup("patient", answered("family", string("Doe")))}
+          """
+        ),
+      )
+
+    // Leaving out the failed `ifNoneExist` would make the conditional create unconditional.
+    assertEquals(listOf(listOf("Doe")), bundle.resources<Patient>().map { it.name.families })
+  }
 }
