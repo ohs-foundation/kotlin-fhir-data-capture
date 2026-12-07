@@ -215,3 +215,25 @@ internal val QuestionnaireResponse.launchTimestamp: DateTime?
     val extension = this.extension.firstOrNull { it.url == EXTENSION_LAST_LAUNCHED_TIMESTAMP }
     return extension?.value?.asDateTime()?.value
   }
+
+/**
+ * Splits this response item into one copy per answer, each holding only that answer and, as its own
+ * `item`, the items nested under it. SDC extraction handles a repeating question once per answer.
+ * The nested items are moved, not copied, so that expressions see each of them once.
+ */
+internal fun QuestionnaireResponse.Item.splitByAnswer(): List<QuestionnaireResponse.Item> =
+  answer.map { answer ->
+    toBuilder()
+      .apply {
+        this.answer = mutableListOf(answer.toBuilder().apply { item = mutableListOf() })
+        item = answer.item.map { it.toBuilder() }.toMutableList()
+      }
+      .build()
+  }
+
+/**
+ * The child items of a question's response item: those nested under its answers, where R4 puts
+ * them, else any stored directly on the item.
+ */
+internal fun QuestionnaireResponse.Item.itemsUnderAnswers(): List<QuestionnaireResponse.Item> =
+  answer.flatMap { it.item }.ifEmpty { item }

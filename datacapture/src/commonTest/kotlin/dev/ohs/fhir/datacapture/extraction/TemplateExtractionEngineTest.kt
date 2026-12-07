@@ -392,6 +392,163 @@ class TemplateExtractionEngineTest {
   }
 
   @Test
+  fun extractsTemplateOfItemNestedUnderAnswer() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "brand-template",
+              "status": "final",
+              "code": { "text": "brand" },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%context.answer.value.first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "smoker",
+              "type": "boolean",
+              "item": [
+                {
+                  "linkId": "brand",
+                  "type": "string",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                      "extension": [
+                        { "url": "template", "valueReference": { "reference": "#brand-template" } }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    // R4 nests a question's child items under its answer.
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "smoker",
+              "answer": [
+                {
+                  "valueBoolean": true,
+                  "item": [ { "linkId": "brand", "answer": [ { "valueString": "Acme" } ] } ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    assertEquals(
+      listOf("Acme"),
+      bundleEntryObjects(result).map {
+        it.getValue("resource").jsonObject.getValue("valueString").jsonPrimitive.content
+      },
+    )
+  }
+
+  @Test
+  fun evaluatesItemExpressionsAgainstItemWithResourceBoundToResponse() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/resource-variable",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "phone-template",
+              "status": "final",
+              "code": {
+                "text": "phone"
+              },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%resource.id + '/' + answer.value.where(%resource.status = 'completed').first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "phone",
+              "type": "string",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                  "extension": [
+                    {
+                      "url": "template",
+                      "valueReference": {
+                        "reference": "#phone-template"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "id": "qr-1",
+          "questionnaire": "http://example.org/Questionnaire/resource-variable",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "phone",
+              "answer": [ { "valueString": "phone-1" } ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    // Relative paths resolve against the item, while `%resource` is the QuestionnaireResponse.
+    val observation = bundleEntryObjects(result).single().getValue("resource").jsonObject
+    assertEquals("qr-1/phone-1", observation.getValue("valueString").jsonPrimitive.content)
+  }
+
+  @Test
   fun processResource_allowsTemplateIdToBeOverriddenDuringJsonProcessing() {
     val template =
       json
@@ -822,7 +979,7 @@ class TemplateExtractionEngineTest {
       )
 
     val throwable =
-      assertFailsWith<IllegalArgumentException> {
+      assertFailsWith<DataExtractionException> {
         TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
       }
 

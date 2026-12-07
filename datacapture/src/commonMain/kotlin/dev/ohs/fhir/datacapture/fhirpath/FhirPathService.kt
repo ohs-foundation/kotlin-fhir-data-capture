@@ -27,17 +27,27 @@ import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.fhirpath.types.FhirPathQuantity
 import dev.ohs.fhir.fhirpath.types.FhirPathTime
 import dev.ohs.fhir.model.r4.Address
+import dev.ohs.fhir.model.r4.Age
 import dev.ohs.fhir.model.r4.Annotation
 import dev.ohs.fhir.model.r4.Attachment
+import dev.ohs.fhir.model.r4.Base64Binary
 import dev.ohs.fhir.model.r4.Boolean as FhirBoolean
 import dev.ohs.fhir.model.r4.Canonical
 import dev.ohs.fhir.model.r4.Code
 import dev.ohs.fhir.model.r4.CodeableConcept
 import dev.ohs.fhir.model.r4.Coding
+import dev.ohs.fhir.model.r4.ContactDetail
 import dev.ohs.fhir.model.r4.ContactPoint
+import dev.ohs.fhir.model.r4.Contributor
+import dev.ohs.fhir.model.r4.Count
+import dev.ohs.fhir.model.r4.DataRequirement
 import dev.ohs.fhir.model.r4.Date
 import dev.ohs.fhir.model.r4.DateTime
 import dev.ohs.fhir.model.r4.Decimal
+import dev.ohs.fhir.model.r4.Distance
+import dev.ohs.fhir.model.r4.Dosage
+import dev.ohs.fhir.model.r4.Duration
+import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.FhirDateTime
 import dev.ohs.fhir.model.r4.HumanName
 import dev.ohs.fhir.model.r4.Id
@@ -45,16 +55,28 @@ import dev.ohs.fhir.model.r4.Identifier
 import dev.ohs.fhir.model.r4.Instant
 import dev.ohs.fhir.model.r4.Integer
 import dev.ohs.fhir.model.r4.Markdown
+import dev.ohs.fhir.model.r4.Meta
+import dev.ohs.fhir.model.r4.Money
 import dev.ohs.fhir.model.r4.Oid
+import dev.ohs.fhir.model.r4.ParameterDefinition
 import dev.ohs.fhir.model.r4.Period
 import dev.ohs.fhir.model.r4.PositiveInt
 import dev.ohs.fhir.model.r4.Quantity
+import dev.ohs.fhir.model.r4.Range
+import dev.ohs.fhir.model.r4.Ratio
 import dev.ohs.fhir.model.r4.Reference
+import dev.ohs.fhir.model.r4.RelatedArtifact
 import dev.ohs.fhir.model.r4.Resource
+import dev.ohs.fhir.model.r4.SampledData
+import dev.ohs.fhir.model.r4.Signature
 import dev.ohs.fhir.model.r4.String as FhirString
 import dev.ohs.fhir.model.r4.Time
+import dev.ohs.fhir.model.r4.Timing
+import dev.ohs.fhir.model.r4.TriggerDefinition
+import dev.ohs.fhir.model.r4.UnsignedInt
 import dev.ohs.fhir.model.r4.Uri
 import dev.ohs.fhir.model.r4.Url
+import dev.ohs.fhir.model.r4.UsageContext
 import dev.ohs.fhir.model.r4.Uuid
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -88,14 +110,41 @@ internal object FhirPathService {
     resource: Any,
     variables: Map<String, Any?> = emptyMap(),
   ): List<Any> =
-    runCatching { r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList() }
+    runCatching { evaluateOrThrow(expression, resource, variables) }
       .onFailure { throwable ->
+        val cause = (throwable as? DataExtractionException)?.cause ?: throwable
         Logger.e(
-          "Failed to evaluate FHIRPath expression '$expression': ${throwable.message ?: "Unknown error"}",
-          throwable,
+          "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
+          cause,
         )
       }
       .getOrElse { emptyList() }
+
+  /**
+   * Evaluates the [expression] like [evaluate], but fails when it cannot be evaluated, for callers
+   * that must tell a failed expression apart from one that returns nothing.
+   *
+   * @throws DataExtractionException if the evaluation fails, including for a function the engine
+   *   does not implement. Any other [Error] (e.g. StackOverflowError) is not caught.
+   */
+  fun evaluateOrThrow(
+    expression: String,
+    resource: Any,
+    variables: Map<String, Any?> = emptyMap(),
+  ): List<Any> =
+    try {
+      r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList()
+    } catch (exception: Exception) {
+      throw evaluationFailure(expression, exception)
+    } catch (error: NotImplementedError) {
+      throw evaluationFailure(expression, error)
+    }
+
+  private fun evaluationFailure(expression: String, cause: Throwable) =
+    DataExtractionException(
+      "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
+      cause,
+    )
 
   /** Converts the FHIRPath evaluation [result] to a boolean. */
   fun convertToBoolean(result: List<Any>): Boolean {
@@ -309,6 +358,8 @@ internal object FhirPathService {
       is Canonical,
       is Code,
       is Markdown,
+      is Instant,
+      is UnsignedInt,
       is Id,
       is Oid,
       is Uuid -> convertToString(listOf(firstValue))
@@ -342,7 +393,9 @@ internal object FhirPathService {
    * Rehydrates a processed JSON object back into a typed Kotlin FHIR [Resource].
    *
    * This is the final structural validation pass for one extracted resource before it is attached
-   * to the output transaction bundle.
+   * to the output transaction bundle. It delegates to the shared generated `Resource` polymorphic
+   * serializer from the model dependency, so any R4 resource type exposed by that model is
+   * supported here.
    */
   internal fun jsonToResource(resourceJson: JsonObject, path: String): Resource =
     try {
@@ -401,6 +454,8 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
 
     is FhirPathDecimal -> JsonPrimitive(value.asBigDecimal().toPlainString())
 
+    is BigDecimal -> JsonPrimitive(value.toPlainString())
+
     is FhirPathDate,
     is FhirPathDateTime,
     is FhirPathTime -> JsonPrimitive(convertToString(listOf(value)))
@@ -436,6 +491,12 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
     is Oid -> JsonPrimitive(value.value)
 
     is Uuid -> JsonPrimitive(value.value)
+
+    is UnsignedInt -> JsonPrimitive(value.value)
+
+    is Base64Binary -> JsonPrimitive(value.value)
+
+    is Instant -> JsonPrimitive(value.value?.toString())
 
     else -> null
   }
@@ -486,6 +547,86 @@ private fun structuredJsonElementOrNull(json: Json, value: Any): JsonElement? =
     is ContactPoint -> json.encodeToJsonElement(ContactPoint.serializer(), value)
     is Period -> json.encodeToJsonElement(Period.serializer(), value)
     is Annotation -> json.encodeToJsonElement(Annotation.serializer(), value)
+    is Age -> json.encodeToJsonElement(Age.serializer(), value)
+    is Count -> json.encodeToJsonElement(Count.serializer(), value)
+    is Distance -> json.encodeToJsonElement(Distance.serializer(), value)
+    is Duration -> json.encodeToJsonElement(Duration.serializer(), value)
+    is Money -> json.encodeToJsonElement(Money.serializer(), value)
+    is Range -> json.encodeToJsonElement(Range.serializer(), value)
+    is Ratio -> json.encodeToJsonElement(Ratio.serializer(), value)
+    is SampledData -> json.encodeToJsonElement(SampledData.serializer(), value)
+    is Signature -> json.encodeToJsonElement(Signature.serializer(), value)
+    is Timing -> json.encodeToJsonElement(Timing.serializer(), value)
+    is Meta -> json.encodeToJsonElement(Meta.serializer(), value)
+    is Dosage -> json.encodeToJsonElement(Dosage.serializer(), value)
+    is ContactDetail -> json.encodeToJsonElement(ContactDetail.serializer(), value)
+    is Contributor -> json.encodeToJsonElement(Contributor.serializer(), value)
+    is DataRequirement -> json.encodeToJsonElement(DataRequirement.serializer(), value)
+    is Expression -> json.encodeToJsonElement(Expression.serializer(), value)
+    is ParameterDefinition -> json.encodeToJsonElement(ParameterDefinition.serializer(), value)
+    is RelatedArtifact -> json.encodeToJsonElement(RelatedArtifact.serializer(), value)
+    is TriggerDefinition -> json.encodeToJsonElement(TriggerDefinition.serializer(), value)
+    is UsageContext -> json.encodeToJsonElement(UsageContext.serializer(), value)
     is Resource -> json.encodeToJsonElement(Resource.serializer(), value)
+    else -> null
+  }
+
+/**
+ * The FHIR type name of a Kotlin FHIR data type [value], e.g. `Quantity` or `DateTime`; null for
+ * any other value. Stated explicitly rather than read from the class name, which a minifier such as
+ * R8 renames.
+ */
+internal fun fhirTypeNameOrNull(value: Any): String? =
+  when (value) {
+    is FhirString -> "String"
+    is FhirBoolean -> "Boolean"
+    is Integer -> "Integer"
+    is PositiveInt -> "PositiveInt"
+    is UnsignedInt -> "UnsignedInt"
+    is Decimal -> "Decimal"
+    is Date -> "Date"
+    is DateTime -> "DateTime"
+    is Time -> "Time"
+    is Instant -> "Instant"
+    is Uri -> "Uri"
+    is Url -> "Url"
+    is Canonical -> "Canonical"
+    is Code -> "Code"
+    is Markdown -> "Markdown"
+    is Id -> "Id"
+    is Oid -> "Oid"
+    is Uuid -> "Uuid"
+    is Base64Binary -> "Base64Binary"
+    is Quantity -> "Quantity"
+    is Coding -> "Coding"
+    is CodeableConcept -> "CodeableConcept"
+    is Reference -> "Reference"
+    is Attachment -> "Attachment"
+    is Identifier -> "Identifier"
+    is HumanName -> "HumanName"
+    is Address -> "Address"
+    is ContactPoint -> "ContactPoint"
+    is Period -> "Period"
+    is Annotation -> "Annotation"
+    is Age -> "Age"
+    is Count -> "Count"
+    is Distance -> "Distance"
+    is Duration -> "Duration"
+    is Money -> "Money"
+    is Range -> "Range"
+    is Ratio -> "Ratio"
+    is SampledData -> "SampledData"
+    is Signature -> "Signature"
+    is Timing -> "Timing"
+    is Meta -> "Meta"
+    is Dosage -> "Dosage"
+    is ContactDetail -> "ContactDetail"
+    is Contributor -> "Contributor"
+    is DataRequirement -> "DataRequirement"
+    is Expression -> "Expression"
+    is ParameterDefinition -> "ParameterDefinition"
+    is RelatedArtifact -> "RelatedArtifact"
+    is TriggerDefinition -> "TriggerDefinition"
+    is UsageContext -> "UsageContext"
     else -> null
   }
