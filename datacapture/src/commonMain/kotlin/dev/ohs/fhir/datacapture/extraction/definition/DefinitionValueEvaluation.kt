@@ -20,6 +20,7 @@ import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
+import dev.ohs.fhir.datacapture.fhirpath.referencesEnvironmentVariable
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Questionnaire
 
@@ -128,7 +129,7 @@ internal class ExpressionScope(
 
   private fun evaluate(expression: String, failOnError: Boolean): List<Any> {
     val usesAnswerId =
-      answerAllocateIds.any { ids -> ids.keys.any { expression.referencesVariable(it) } }
+      answerAllocateIds.any { ids -> ids.keys.any { expression.referencesEnvironmentVariable(it) } }
     return if (usesAnswerId) {
       answerAllocateIds.flatMap { evaluate(expression, allocateIds + it, failOnError) }
     } else {
@@ -169,10 +170,4 @@ internal class ExpressionScope(
         path = "definition extraction expression '$expression'",
       )
       ?.takeIf { it.isNotBlank() }
-}
-
-/** True when this FHIRPath expression uses the environment variable [name]: `%name` or %`name`. */
-private fun String.referencesVariable(name: String): Boolean {
-  val escaped = Regex.escape(name)
-  return Regex("%(`$escaped`|$escaped(?![A-Za-z0-9_]))").containsMatchIn(this)
 }

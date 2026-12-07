@@ -387,7 +387,8 @@ for the full model, including cross-resource references via `sdc-questionnaire-e
   group, and per answer for a repeating question.
 
 **No-result behavior**: when a `definitionExtractValue` expression returns no results, nothing is
-written. When a `fullUrl` expression returns no results, a `urn:uuid:` is generated.
+written. When a `fullUrl` expression returns no results, a `urn:uuid:` is generated. When an
+`ifModifiedSince` expression returns no results, the header is omitted.
 
 ##### Usage
 
@@ -416,13 +417,15 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 
 - `DefinitionExtractionEngine.extract()` throws `DataExtractionException` when
   `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its version,
-  or `Questionnaire/{id}`, when a single-valued element receives multiple answers or multiple
-  instances of a group, when a `definition` has no element id or a question's `definition` names
-  only the resource, or when two `definitionExtract` extensions in one scope share a canonical.
+  or `Questionnaire/{id}`, when a single-valued element receives multiple answers, answers from
+  multiple items, or multiple instances of a group, when a `definition` has no element id or a
+  question's `definition` names only the resource, or when two `definitionExtract` extensions in one
+  scope share a canonical.
 - A `definitionExtractValue` expression that fails to evaluate does not throw. The failure is logged
   and the expression is treated as returning no results.
-- A `definitionExtract` expression that fails to evaluate does not throw. The failure is logged and
-  the resource is omitted, so that a conditional request is not sent without its condition.
+- A `definitionExtract` expression that fails to evaluate, or an `ifNoneMatch`, `ifMatch`, or
+  `ifNoneExist` expression that returns no results, does not throw. The failure is logged and the
+  resource is omitted, so that a conditional request is not sent without its condition.
 - A `definitionExtractValue` that cannot be written, or a resource that cannot be built, does not
   throw. The failure is logged and the value or resource is omitted.
 

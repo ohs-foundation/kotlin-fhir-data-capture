@@ -25,13 +25,16 @@ import dev.ohs.fhir.datacapture.extraction.tree.fhirField
  *
  * This implements the spec rule that intermediate resource elements do not need matching
  * Questionnaire items; the extractor creates the missing backbone/data type objects as needed and
- * only enforces cardinality when the target leaf is singular.
+ * only enforces cardinality when the target leaf is singular. [answersFor] is the resource being
+ * built when [rawValues] are an item's answers, so that answers of several items for one
+ * single-value element fail, see [ScopeResource.claimAnsweredSingleValueField].
  */
 internal fun writeValuesToDefinitionPath(
   anchor: AnchorContext,
   fullPath: List<String>,
   rawValues: List<Any>,
   failOnMultipleValuesForSingularElement: Boolean = false,
+  answersFor: ScopeResource? = null,
 ) {
   if (fullPath == anchor.path) {
     // The anchor's own element, e.g. a fixed Identifier on a group mapped to `Patient.identifier`.
@@ -44,6 +47,7 @@ internal fun writeValuesToDefinitionPath(
     if (field.isList) {
       rawValues
     } else {
+      answersFor?.claimAnsweredSingleValueField(parent, field.name, fullPath)
       listOf(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))
     }
   parent.write(field, values)

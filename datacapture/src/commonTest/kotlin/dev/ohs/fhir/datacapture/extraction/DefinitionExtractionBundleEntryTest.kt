@@ -261,7 +261,7 @@ class DefinitionExtractionBundleEntryTest {
                 ${extractAllocateId("cId")},
                 ${definitionExtract(CORE_CONDITION, "fullUrl" to "%cId")},
                 ${definitionExtractValue(core("Condition.subject.reference"), "'Patient/p1'")},
-                ${definitionExtractValue(core("Observation.derivedFrom"), "%cId")}
+                ${definitionExtractValue(core("Observation.derivedFrom"), "%'cId'")}
                 """,
             ),
           )
@@ -336,7 +336,7 @@ class DefinitionExtractionBundleEntryTest {
   }
 
   @Test
-  fun skipsEntryWhoseConditionalRequestExpressionFails() {
+  fun skipsEntryWhoseConditionalRequestExpressionFailsOrIsEmpty() {
     val bundle =
       extract(
         questionnaireJson(
@@ -346,18 +346,25 @@ class DefinitionExtractionBundleEntryTest {
             familyQuestion("broken-family"),
             extensions = definitionExtract(CORE_PATIENT, "ifNoneExist" to "'family=' + item.where("),
           )},
+          ${group(
+            "empty",
+            familyQuestion("empty-family"),
+            extensions =
+            definitionExtract(CORE_PATIENT, "ifNoneExist" to "item.where(linkId = 'nid').answer.value"),
+          )},
           ${patientGroup()}
           """
         ),
         responseJson(
           """
           ${responseGroup("broken", answered("broken-family", string("Broken")))},
+          ${responseGroup("empty", answered("empty-family", string("Empty")))},
           ${responseGroup("patient", answered("family", string("Doe")))}
           """
         ),
       )
 
-    // Leaving out the failed `ifNoneExist` would make the conditional create unconditional.
+    // Leaving out the `ifNoneExist` would make the conditional create unconditional.
     assertEquals(listOf(listOf("Doe")), bundle.resources<Patient>().map { it.name.families })
   }
 }

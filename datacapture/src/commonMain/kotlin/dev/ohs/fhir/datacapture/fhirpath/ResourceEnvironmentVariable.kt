@@ -15,17 +15,26 @@
  */
 package dev.ohs.fhir.datacapture.fhirpath
 
+/** A FHIRPath string literal, delimited identifier or comment, none of which hold variables. */
+private const val LITERAL_OR_COMMENT =
+  """'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*[\s\S]*?\*/"""
+
 /**
  * Matches, in a FHIRPath expression, a string literal, a delimited identifier, a comment, or the
- * `%resource` environment variable (plain, quoted or delimited). Literals and comments are matched
- * so that a `%resource` inside them is left alone; the plain variable must not be followed by an
- * identifier character, so `%resourceType` is not matched.
+ * environment variable [name] (plain, quoted or delimited). Literals and comments are matched so
+ * that a `%name` inside them is left alone; the plain variable must not be followed by an
+ * identifier character, so `%resourceType` is not matched for `resource`.
  */
-private val resourceEnvironmentVariableRegex =
-  Regex(
-    """'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*[\s\S]*?\*/""" +
-      """|%(?:resource(?![A-Za-z0-9_])|'resource'|`resource`)"""
-  )
+private fun environmentVariableRegex(name: String): Regex {
+  val escaped = Regex.escape(name)
+  return Regex("$LITERAL_OR_COMMENT|%(?:$escaped(?![A-Za-z0-9_])|'$escaped'|`$escaped`)")
+}
+
+private val resourceEnvironmentVariableRegex = environmentVariableRegex("resource")
+
+/** True when this FHIRPath expression uses the environment variable [name]. */
+internal fun String.referencesEnvironmentVariable(name: String): Boolean =
+  environmentVariableRegex(name).findAll(this).any { it.value.startsWith('%') }
 
 /** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
 internal const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"

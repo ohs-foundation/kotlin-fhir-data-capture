@@ -177,22 +177,46 @@ internal class ExtractionInputs(
 
 /** The resource built for one `definitionExtract` scope: its canonical and its root node. */
 internal class ScopeResource(val canonical: String, val root: AnchorContext) {
-  private val groupInstanceByElement =
-    mutableMapOf<FhirElementNode, QuestionnaireItemResponsePair>()
+  private val groupInstancesByElement =
+    mutableMapOf<FhirElementNode, MutableMap<String, QuestionnaireItemResponsePair>>()
+  private val answeredSingleValueFields = mutableSetOf<Pair<FhirElementNode, String>>()
 
   /**
-   * Records that the group instance [pair] created [anchor] for its `definition`.
+   * Records that the group instance [pair] is written into the element at [anchor], which its
+   * `definition` names.
    *
-   * @throws InvalidExtractionInputException if another repetition of the same group already did.
-   *   The repetitions share the element only when it holds a single value, so each would overwrite
-   *   the other; SDC treats several values for a single-value element as an error.
+   * @throws InvalidExtractionInputException if another repetition of the same group already is. The
+   *   repetitions share the element only when it holds a single value, so each would overwrite the
+   *   other; SDC treats several values for a single-value element as an error.
    */
   fun claimGroupElement(anchor: AnchorContext, pair: QuestionnaireItemResponsePair) {
-    val other = groupInstanceByElement.getOrPut(anchor.node) { pair }
-    if (other !== pair && other.questionnaireItem.linkId == pair.questionnaireItem.linkId) {
+    val linkId = pair.questionnaireItem.linkId.value.orEmpty()
+    val other =
+      groupInstancesByElement.getOrPut(anchor.node) { mutableMapOf() }.getOrPut(linkId) { pair }
+    if (other !== pair) {
       throw InvalidExtractionInputException(
-        "Element '${anchor.path.joinToString(".")}' holds a single value but group " +
-          "'${pair.questionnaireItem.linkId.value.orEmpty()}' has several repetitions."
+        "Element '${anchor.path.joinToString(".")}' holds a single value but group '$linkId' has " +
+          "several repetitions."
+      )
+    }
+  }
+
+  /**
+   * Records that answers were written into the single-value field [fieldName] of [element].
+   *
+   * @throws InvalidExtractionInputException if answers of another item, or of another response item
+   *   for the same item, already were: together they are several answers for a single-value
+   *   element.
+   */
+  fun claimAnsweredSingleValueField(
+    element: FhirElementNode,
+    fieldName: String,
+    fullPath: List<String>,
+  ) {
+    if (!answeredSingleValueFields.add(element to fieldName)) {
+      throw InvalidExtractionInputException(
+        "Element '${fullPath.joinToString(".")}' holds a single value but received answers from " +
+          "several items."
       )
     }
   }

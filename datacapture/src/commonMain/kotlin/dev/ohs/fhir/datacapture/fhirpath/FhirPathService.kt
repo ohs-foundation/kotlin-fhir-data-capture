@@ -111,23 +111,27 @@ internal object FhirPathService {
     variables: Map<String, Any?> = emptyMap(),
   ): List<Any> =
     runCatching { evaluateOrThrow(expression, resource, variables) }
-      .onFailure { throwable ->
-        Logger.e(
-          "Failed to evaluate FHIRPath expression '$expression': ${throwable.message ?: "Unknown error"}",
-          throwable,
-        )
-      }
+      .onFailure { throwable -> Logger.e(throwable.message.orEmpty(), throwable.cause) }
       .getOrElse { emptyList() }
 
   /**
-   * Evaluates the [expression] like [evaluate], but lets an evaluation failure propagate, for
-   * callers that must tell a failed expression apart from one that returns nothing.
+   * Evaluates the [expression] like [evaluate], but fails when it cannot be evaluated, for callers
+   * that must tell a failed expression apart from one that returns nothing.
+   *
+   * @throws DataExtractionException if the evaluation fails, whatever the engine threw
    */
   fun evaluateOrThrow(
     expression: String,
     resource: Any,
     variables: Map<String, Any?> = emptyMap(),
-  ): List<Any> = r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList()
+  ): List<Any> =
+    runCatching { r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList() }
+      .getOrElse { throwable ->
+        throw DataExtractionException(
+          "Failed to evaluate FHIRPath expression '$expression': ${throwable.message ?: "Unknown error"}",
+          throwable,
+        )
+      }
 
   /** Converts the FHIRPath evaluation [result] to a boolean. */
   fun convertToBoolean(result: List<Any>): Boolean {

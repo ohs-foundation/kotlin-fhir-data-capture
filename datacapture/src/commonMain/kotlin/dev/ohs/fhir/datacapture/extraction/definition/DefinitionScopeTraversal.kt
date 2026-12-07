@@ -127,13 +127,14 @@ internal fun applyQuestionnairePairToDefinitionScope(
 
   val directAnchor =
     anchorPath?.let {
-      if (it == baseAnchor.path) {
-        baseAnchor
-      } else {
-        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it).also { anchor ->
-          if (pair.questionnaireItem.isGroup()) resource.claimGroupElement(anchor, pair)
+      val anchor =
+        if (it == baseAnchor.path) {
+          baseAnchor
+        } else {
+          ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it)
         }
-      }
+      if (pair.questionnaireItem.isGroup()) resource.claimGroupElement(anchor, pair)
+      anchor
     }
 
   if (!pair.questionnaireItem.isGroup() && definitionPath != null) {
@@ -144,6 +145,7 @@ internal fun applyQuestionnairePairToDefinitionScope(
         fullPath = definitionPath.pathSegments,
         rawValues = answerValues,
         failOnMultipleValuesForSingularElement = true,
+        answersFor = resource,
       )
     }
   }

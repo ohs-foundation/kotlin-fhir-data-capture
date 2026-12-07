@@ -107,7 +107,10 @@ internal fun extractBundleEntryForDefinitionScope(
 
 /**
  * Builds `Bundle.entry.request`: `PUT Type/id` when the resource has an id, `POST Type` otherwise,
- * plus any conditional headers whose expressions evaluate to a non-blank string.
+ * plus the conditional headers, from their expressions.
+ *
+ * @throws IllegalStateException if an `ifNoneMatch`, `ifMatch` or `ifNoneExist` expression has no
+ *   result, which skips the entry.
  */
 private fun buildRequestJson(
   definitionExtract: DefinitionExtractConfig,
@@ -119,13 +122,23 @@ private fun buildRequestJson(
   put("url", JsonPrimitive(if (resourceId == null) resourceType else "$resourceType/$resourceId"))
   listOf(
       "ifNoneMatch" to definitionExtract.ifNoneMatchExpression,
-      "ifModifiedSince" to definitionExtract.ifModifiedSinceExpression,
       "ifMatch" to definitionExtract.ifMatchExpression,
       "ifNoneExist" to definitionExtract.ifNoneExistExpression,
     )
     .forEach { (key, expression) ->
-      expression?.let(scope::evaluateToString)?.let { put(key, JsonPrimitive(it)) }
+      if (expression == null) return@forEach
+      // Leaving the condition out would turn a conditional request into an unconditional one, e.g.
+      // an `ifNoneExist` built from an unanswered item would create a duplicate on every submit.
+      val condition =
+        checkNotNull(scope.evaluateToString(expression)) {
+          "The $key expression '$expression' has no result, so the request cannot be conditional."
+        }
+      put(key, JsonPrimitive(condition))
     }
+  // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing".
+  definitionExtract.ifModifiedSinceExpression?.let(scope::evaluateToString)?.let {
+    put("ifModifiedSince", JsonPrimitive(it))
+  }
 }
 
 /**

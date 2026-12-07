@@ -23,17 +23,35 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
  * Fails the extraction when [questionnaireResponse] is for a Questionnaire other than
- * [questionnaire]. A response without a `questionnaire` is accepted.
+ * [questionnaire].
  *
- * @throws InvalidExtractionInputException if `QuestionnaireResponse.questionnaire` does not match
- *   the Questionnaire's canonical URL and version, or its `Questionnaire/{id}`.
+ * @throws InvalidExtractionInputException if [questionnaireMismatchOrNull] finds a mismatch.
  */
 internal fun requireMatchingQuestionnaire(
   questionnaire: Questionnaire,
   questionnaireResponse: QuestionnaireResponse,
 ) {
-  val responseCanonical = questionnaireResponse.questionnaire?.value ?: return
+  questionnaireMismatchOrNull(questionnaire, questionnaireResponse)?.let {
+    throw InvalidExtractionInputException(it)
+  }
+}
+
+/**
+ * Null when [questionnaireResponse] is for [questionnaire], else a message describing the mismatch.
+ *
+ * A response without a `questionnaire` is for any Questionnaire. Otherwise it must refer to the
+ * Questionnaire by its canonical URL, optionally with a `|version` that matches when both state
+ * one, or by its id (`Questionnaire/123` or `https://server/fhir/Questionnaire/123`). A reference
+ * that cannot be compared, because the Questionnaire has no id, or neither a URL nor an id, is
+ * accepted.
+ */
+internal fun questionnaireMismatchOrNull(
+  questionnaire: Questionnaire,
+  questionnaireResponse: QuestionnaireResponse,
+): String? {
+  val responseCanonical = questionnaireResponse.questionnaire?.value ?: return null
   val questionnaireUrl = questionnaire.url?.value
+  val questionnaireId = questionnaire.id
   // SDC recommends a versioned `QuestionnaireResponse.questionnaire` (`url|version`). Compare the
   // URLs without version, and the versions only when both sides state one.
   val responseVersion = responseCanonical.canonicalVersion
@@ -42,30 +60,30 @@ internal fun requireMatchingQuestionnaire(
     responseVersion == null ||
       questionnaireVersion == null ||
       responseVersion == questionnaireVersion
-  // A response may also refer to its Questionnaire by id (`Questionnaire/123`). An absolute
-  // `https://server/fhir/Questionnaire/123` is compared by id only when the Questionnaire has no
-  // canonical URL, since it cannot be told apart from another Questionnaire's canonical URL.
   val responseUrl = responseCanonical.canonicalUrl
-  val responseQuestionnaireId =
-    responseUrl.questionnaireReferenceId.takeIf {
-      questionnaireUrl == null || responseUrl.startsWith("Questionnaire/")
-    }
-  val questionnaireId = questionnaire.id
+  val responseQuestionnaireId = responseUrl.questionnaireReferenceId
   val urlMatches =
     when {
       questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
 
-      questionnaireId != null -> responseQuestionnaireId == questionnaireId
+      responseQuestionnaireId != null && questionnaireId != null ->
+        responseQuestionnaireId == questionnaireId
 
-      // A Questionnaire without a URL or an id has nothing to tell the two apart by.
-      else -> questionnaireUrl == null
+      // A relative reference names an id, and the Questionnaire has none to compare it with.
+      responseUrl.startsWith("Questionnaire/") -> true
+
+      // An absolute URL can be compared unless the Questionnaire has neither a URL nor an id.
+      else -> questionnaireUrl == null && questionnaireId == null
     }
-  if (!(urlMatches && versionMatches)) {
-    throw InvalidExtractionInputException(
-      "Mismatching Questionnaire ${questionnaireUrl ?: questionnaire.id} and QuestionnaireResponse " +
-        "(for Questionnaire $responseCanonical)"
-    )
+  if (urlMatches && versionMatches) {
+    return null
   }
+  val described =
+    questionnaireUrl?.let { url -> questionnaireVersion?.let { "$url|$it" } ?: url }
+      ?: questionnaireId?.let { "Questionnaire/$it" }
+      ?: "(no url or id)"
+  return "Mismatching Questionnaire $described and QuestionnaireResponse " +
+    "(for Questionnaire $responseCanonical)."
 }
 
 /** The id in a `Questionnaire/{id}` reference, relative or absolute; null for any other value. */

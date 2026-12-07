@@ -30,6 +30,7 @@ import dev.ohs.fhir.model.r4.String as FhirString
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -83,7 +84,8 @@ private fun fhirTypeName(value: Any): String =
  * - a Coding into a CodeableConcept wraps it, and into a primitive (e.g. a `code`) keeps its code;
  * - a string into a CodeableConcept becomes its `text`, e.g. a free-text open-choice answer;
  * - a string into a Reference becomes its `reference`, and a Reference into a primitive keeps it;
- * - a Quantity into a decimal keeps its value.
+ * - a Quantity into a decimal keeps its value;
+ * - a number or boolean into a string element becomes its text.
  *
  * @throws IllegalArgumentException if [value] cannot be written into [target]
  */
@@ -101,6 +103,15 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
   }
 
   val encoded = encode(value, target)
+  if (
+    target.kind == PrimitiveKind.STRING &&
+      encoded is JsonPrimitive &&
+      encoded !is JsonNull &&
+      !encoded.isString
+  ) {
+    // E.g. an integer answer for `Identifier.value`: a string element takes a JSON string.
+    return JsonPrimitive(encoded.content)
+  }
   if (target.kind !is PrimitiveKind || encoded !is JsonObject) {
     return encoded
   }

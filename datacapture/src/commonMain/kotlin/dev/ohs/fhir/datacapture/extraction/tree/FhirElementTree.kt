@@ -110,7 +110,8 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
 
   /**
    * Writes [values] into [field]: appended for a list, replacing the value of a single field, which
-   * takes exactly one value. A complex value stays an element, so later children merge into it.
+   * takes exactly one value. A complex value stays an element, so later children merge into it, and
+   * is merged into the element already there, if any.
    *
    * @throws IllegalArgumentException if a value cannot be written into [field]
    */
@@ -119,14 +120,21 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
       values.map { encodeForField(it, field.valueDescriptor).toTree(field.valueDescriptor) }
     if (field.isList) {
       listFor(field).values.addAll(encoded)
+      return
+    }
+    val value = encoded.single()
+    val existing = this.values[field.name]
+    if (existing is FhirElementNode && value is FhirElementNode) {
+      // Keep the element that anchors and earlier values already point at.
+      existing.mergeFrom(value)
     } else {
-      this.values[field.name] = encoded.single()
+      this.values[field.name] = value
     }
   }
 
   /**
    * Merges complex [value] into this element, e.g. a fixed Identifier into the Identifier an item
-   * maps to. Its fields replace this element's.
+   * maps to. Its fields are merged into this element's, see [mergeFrom].
    *
    * @throws IllegalArgumentException if [value] is not complex
    */
@@ -135,7 +143,19 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
     require(encoded is FhirElementNode) {
       "Cannot merge ${value::class.simpleName} into ${descriptor.serialName}."
     }
-    values.putAll(encoded.values)
+    mergeFrom(encoded)
+  }
+
+  /** Merges [other] into this element: elements recursively, lists appended, the rest replaced. */
+  private fun mergeFrom(other: FhirElementNode) {
+    for ((name, value) in other.values) {
+      val existing = values[name]
+      when {
+        existing is FhirElementNode && value is FhirElementNode -> existing.mergeFrom(value)
+        existing is TreeList && value is TreeList -> existing.values.addAll(value.values)
+        else -> values[name] = value
+      }
+    }
   }
 
   /** The JSON values of [field]: each list element, or its single value. */

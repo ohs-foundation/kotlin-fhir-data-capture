@@ -290,6 +290,58 @@ class DefinitionExtractionValueTest {
   }
 
   @Test
+  fun writesIntegerAnswerIntoStringElement() {
+    val patient =
+      extract(
+          questionnaireJson(
+            patientGroup(items = question("nid", "integer", core("Patient.identifier.value")))
+          ),
+          responseJson(responseGroup("patient", answered("nid", "\"valueInteger\": 12345"))),
+        )
+        .singleResource<Patient>()
+
+    assertEquals(listOf("12345"), patient.identifier.map { it.value?.value })
+  }
+
+  @Test
+  fun mergesAnswerForComplexElementIntoElementOfItsGroup() {
+    val observation =
+      extract(
+          questionnaireJson(
+            observationGroup(
+              "weight",
+              group(
+                "quantity",
+                definition = core("Observation.valueQuantity"),
+                items =
+                  """
+                  ${question("code", definition = core("Observation.valueQuantity.code"))},
+                  ${question("value", "quantity", core("Observation.valueQuantity"))}
+                  """,
+              ),
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "weight",
+              responseGroup(
+                "quantity",
+                answered("code", string("kg")),
+                answered("value", "\"valueQuantity\": { \"value\": 72, \"unit\": \"kilogram\" }"),
+              ),
+            )
+          ),
+        )
+        .singleResource<Observation>()
+
+    val quantity = observation.`value`?.asQuantity()?.value
+    assertEquals(
+      listOf("72", "kilogram", "kg"),
+      listOf(quantity?.value?.value?.toString(), quantity?.unit?.value, quantity?.code?.value),
+    )
+  }
+
+  @Test
   fun writesSlicedElementToTheBaseElement() {
     val patient =
       extract(

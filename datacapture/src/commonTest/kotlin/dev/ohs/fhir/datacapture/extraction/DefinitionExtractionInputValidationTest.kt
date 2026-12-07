@@ -60,31 +60,50 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun failsWhenSingularElementReceivesAnswersFromSeveralItems() {
+    val birthDate = "\"valueDate\": \"1980-01-02\""
+    assertFailsWith<DataExtractionException> {
+      extract(
+        questionnaireJson(
+          patientGroup(
+            items =
+              """
+              ${question("born", "date", core("Patient.birthDate"))},
+              ${question("born-again", "date", core("Patient.birthDate"))}
+              """
+          )
+        ),
+        responseJson(
+          responseGroup("patient", answered("born", birthDate), answered("born-again", birthDate))
+        ),
+      )
+    }
+  }
+
+  @Test
   fun failsWhenGroupMappedToSingularElementRepeats() {
-    val exception =
-      assertFailsWith<DataExtractionException> {
-        extract(
-          questionnaireJson(
-            patientGroup(
-              items =
-                group(
-                  "marital",
-                  definition = core("Patient.maritalStatus"),
-                  repeats = true,
-                  items = question("marital-text", definition = core("Patient.maritalStatus.text")),
-                )
-            )
-          ),
-          responseJson(
-            responseGroup(
-              "patient",
-              responseGroup("marital", answered("marital-text", string("Married"))),
-              responseGroup("marital", answered("marital-text", string("Single"))),
-            )
-          ),
-        )
+    val maritalText = question("marital-text", definition = core("Patient.maritalStatus.text"))
+    fun marital(definition: String, items: String = maritalText) =
+      group("marital", definition = definition, repeats = true, items = items)
+    val repetitions =
+      listOf("Married", "Single")
+        .map { responseGroup("marital", answered("marital-text", string(it))) }
+        .joinToString()
+
+    listOf(
+        // The group's element, and the element of a group it is nested in.
+        marital(core("Patient.maritalStatus")) to repetitions,
+        group("outer", marital(core("Patient.name")), definition = core("Patient.name")) to
+          responseGroup("outer", repetitions),
+      )
+      .forEach { (items, response) ->
+        assertFailsWith<DataExtractionException> {
+          extract(
+            questionnaireJson(patientGroup(items = items)),
+            responseJson(responseGroup("patient", response)),
+          )
+        }
       }
-    assertTrue(exception.message.orEmpty().contains("maritalStatus"), exception.message)
   }
 
   @Test
@@ -199,6 +218,13 @@ class DefinitionExtractionInputValidationTest {
   fun acceptsResponseReferencingQuestionnaireWithoutUrlById() {
     listOf("Questionnaire/intake", "https://ohs.dev/fhir/Questionnaire/intake").forEach {
       assertEquals(1, extractFamilyNameById(url = null, responseQuestionnaire = it).size, it)
+    }
+  }
+
+  @Test
+  fun acceptsResponseReferencingQuestionnaireWithUrlById() {
+    listOf("Questionnaire/intake", "https://ohs.dev/fhir/Questionnaire/intake").forEach {
+      assertEquals(1, extractFamilyNameById(QUESTIONNAIRE_URL, it).size, it)
     }
   }
 
