@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
+import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.findContainedBundle
 import dev.ohs.fhir.datacapture.extensions.findContainedResource
@@ -22,6 +23,7 @@ import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -69,25 +71,32 @@ object TemplateExtractionEngine {
   /**
    * Runs one template extraction pass for the provided questionnaire/response pair.
    *
-   * @throws IllegalArgumentException if the questionnaire does not declare template extraction, if
-   *   any declared template reference cannot be resolved to a contained resource, or if the
-   *   questionnaire response points to a different questionnaire URL.
-   * @throws DataExtractionException if template evaluation encounters a fatal extraction error
-   *   after preflight validation succeeds.
+   * A questionnaire that does not declare template extraction yields an empty transaction `Bundle`.
+   *
+   * @throws DataExtractionException if the questionnaire response points to a different
+   *   questionnaire URL, if any declared template reference cannot be resolved to a contained
+   *   resource, or if template evaluation encounters a fatal extraction error.
    */
   fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle {
-    require(canExtract(questionnaire)) {
-      "Template-based extraction requires sdc-questionnaire-templateExtractBundle, sdc-questionnaire-templateExtract, or one of the item-level template extraction declarations."
+    val questionnaireReference = questionnaireResponse.questionnaire?.value
+    if (questionnaireReference != null && questionnaireReference != questionnaire.url?.value) {
+      throw InvalidExtractionInputException(
+        "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire $questionnaireReference)."
+      )
     }
 
-    val questionnaireReference = questionnaireResponse.questionnaire?.value
-    require(questionnaireReference == null || questionnaireReference == questionnaire.url?.value) {
-      "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire $questionnaireReference)."
+    if (!canExtract(questionnaire)) {
+      Logger.w(
+        "The Questionnaire does not declare template-based extraction. Returning an empty transaction bundle."
+      )
+      return Bundle(type = Enumeration(value = Bundle.BundleType.Transaction))
     }
 
     val missingTemplateReferences = questionnaire.missingTemplateReferences()
-    require(missingTemplateReferences.isEmpty()) {
-      "Missing contained template resource(s): ${missingTemplateReferences.joinToString()}. Each template extraction reference must resolve before extraction starts."
+    if (missingTemplateReferences.isNotEmpty()) {
+      throw InvalidExtractionInputException(
+        "Missing contained template resource(s): ${missingTemplateReferences.joinToString()}. Each template extraction reference must resolve before extraction starts."
+      )
     }
 
     try {

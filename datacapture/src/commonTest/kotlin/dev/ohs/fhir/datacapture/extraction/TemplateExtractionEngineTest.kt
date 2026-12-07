@@ -979,7 +979,7 @@ class TemplateExtractionEngineTest {
       )
 
     val throwable =
-      assertFailsWith<IllegalArgumentException> {
+      assertFailsWith<DataExtractionException> {
         TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
       }
 

@@ -327,17 +327,15 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
 - `TemplateExtractionEngine.extract()` is a synchronous, non-suspending function.
 - The returned `Bundle` contains one entry per extracted resource. Its `type` is `transaction`,
   unless a template `Bundle` is declared, in which case it is the `type` of that template
-  `Bundle`.
+  `Bundle`. It has no entries when `TemplateExtractionEngine.canExtract()` is `false`.
 
 **Errors**
 
-- `TemplateExtractionEngine.extract()` throws `IllegalArgumentException` when
-  `TemplateExtractionEngine.canExtract()` is `false`, when a declared template reference does not
-  resolve to a contained resource, or when `questionnaireResponse.questionnaire` is set and does
-  not equal `questionnaire.url`.
-- `TemplateExtractionEngine.extract()` throws `DataExtractionException` when, after those checks,
-  a value cannot be converted to the type of the element it replaces or an extracted resource or
-  `Bundle` entry cannot be built from the processed template.
+- `TemplateExtractionEngine.extract()` throws `DataExtractionException` when
+  `questionnaireResponse.questionnaire` is set and does not equal `questionnaire.url`, when a
+  declared template reference does not resolve to a contained resource, when a value cannot be
+  converted to the type of the element it replaces, or when an extracted resource or `Bundle`
+  entry cannot be built from the processed template.
 - A template FHIRPath expression that fails to evaluate does not throw. The failure is logged and
   the expression is treated as returning no results.
 
