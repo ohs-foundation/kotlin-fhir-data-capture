@@ -18,7 +18,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
-import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -100,53 +100,4 @@ object DefinitionExtractionEngine {
 
     return Bundle(type = Enumeration(value = Bundle.BundleType.Transaction), entry = entries)
   }
-
-  private fun requireMatchingQuestionnaire(
-    questionnaire: Questionnaire,
-    questionnaireResponse: QuestionnaireResponse,
-  ) {
-    val responseCanonical = questionnaireResponse.questionnaire?.value ?: return
-    val questionnaireUrl = questionnaire.url?.value
-    // SDC recommends a versioned `QuestionnaireResponse.questionnaire` (`url|version`). Compare the
-    // URLs without version, and the versions only when both sides state one.
-    val responseVersion = responseCanonical.canonicalVersion
-    val questionnaireVersion = questionnaire.version?.value
-    val versionMatches =
-      responseVersion == null ||
-        questionnaireVersion == null ||
-        responseVersion == questionnaireVersion
-    // A response may also refer to its Questionnaire by id (`Questionnaire/123`). An absolute
-    // `https://server/fhir/Questionnaire/123` is compared by id only when the Questionnaire has no
-    // canonical URL, since it cannot be told apart from another Questionnaire's canonical URL.
-    val responseUrl = responseCanonical.canonicalUrl
-    val responseQuestionnaireId = responseUrl.questionnaireReferenceId
-    val questionnaireId = questionnaire.id
-    val urlMatches =
-      when {
-        questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
-
-        responseQuestionnaireId != null &&
-          questionnaireId != null &&
-          (questionnaireUrl == null || responseUrl.startsWith("Questionnaire/")) ->
-          responseQuestionnaireId == questionnaireId
-
-        // Without a URL or a comparable id there is nothing to tell the two apart by.
-        else -> questionnaireUrl == null
-      }
-    if (!(urlMatches && versionMatches)) {
-      throw InvalidExtractionInputException(
-        "Mismatching Questionnaire ${questionnaireUrl ?: questionnaire.id} and QuestionnaireResponse " +
-          "(for Questionnaire $responseCanonical)"
-      )
-    }
-  }
-
-  /** The id in a `Questionnaire/{id}` reference, relative or absolute; null for any other value. */
-  private val String.questionnaireReferenceId: String?
-    get() =
-      substringBefore("/_history/")
-        .split('/')
-        .takeIf { it.size >= 2 && it[it.size - 2] == "Questionnaire" }
-        ?.last()
-        ?.takeIf { it.isNotEmpty() }
 }

@@ -332,10 +332,10 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
 **Errors**
 
 - `TemplateExtractionEngine.extract()` throws `DataExtractionException` when
-  `questionnaireResponse.questionnaire` is set and does not equal `questionnaire.url`, when a
-  declared template reference does not resolve to a contained resource, when a value cannot be
-  converted to the type of the element it replaces, or when an extracted resource or `Bundle`
-  entry cannot be built from the processed template.
+  `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its version,
+  or `Questionnaire/{id}`, when a declared template reference does not resolve to a contained
+  resource, when a value cannot be converted to the type of the element it replaces, or when an
+  extracted resource or `Bundle` entry cannot be built from the processed template.
 - A template FHIRPath expression that fails to evaluate does not throw. The failure is logged and
   the expression is treated as returning no results.
 

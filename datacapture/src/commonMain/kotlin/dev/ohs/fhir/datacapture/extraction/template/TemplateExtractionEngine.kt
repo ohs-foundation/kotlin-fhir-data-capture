@@ -24,6 +24,7 @@ import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -73,17 +74,13 @@ object TemplateExtractionEngine {
    *
    * A questionnaire that does not declare template extraction yields an empty transaction `Bundle`.
    *
-   * @throws DataExtractionException if the questionnaire response points to a different
-   *   questionnaire URL, if any declared template reference cannot be resolved to a contained
-   *   resource, or if template evaluation encounters a fatal extraction error.
+   * @throws DataExtractionException if the questionnaire response is for another questionnaire (by
+   *   canonical URL and version, or by `Questionnaire/{id}`), if any declared template reference
+   *   cannot be resolved to a contained resource, or if template evaluation encounters a fatal
+   *   extraction error.
    */
   fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle {
-    val questionnaireReference = questionnaireResponse.questionnaire?.value
-    if (questionnaireReference != null && questionnaireReference != questionnaire.url?.value) {
-      throw InvalidExtractionInputException(
-        "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire $questionnaireReference)."
-      )
-    }
+    requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
     if (!canExtract(questionnaire)) {
       Logger.w(
