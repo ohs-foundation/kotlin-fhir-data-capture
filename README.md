@@ -378,6 +378,8 @@ for the full model, including cross-resource references via `sdc-questionnaire-e
   FHIRPath `expression`, into the element named by its `definition`.
   - On the `Questionnaire`, the value is always written. On an item, it is written when the item
     has answers.
+  - Values that one item writes below the same repeating element, for example
+    `Patient.identifier.system` and `Patient.identifier.value`, share one element.
   - When the expression returns multiple results for a single-valued element, only the first is
     used.
 - **`sdc-questionnaire-extractAllocateId`**: allocates a `urn:uuid:` exposed as a FHIRPath
@@ -413,10 +415,10 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 **Errors**
 
 - `DefinitionExtractionEngine.extract()` throws `DataExtractionException` when
-  `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its
-  version, or `Questionnaire/{id}`, when a single-valued element receives multiple answers, when
-  a `definition` has no element id, or when two `definitionExtract` extensions in one scope share
-  a canonical.
+  `questionnaireResponse.questionnaire` is set and does not match `questionnaire.url`, its version,
+  or `Questionnaire/{id}`, when a single-valued element receives multiple answers or multiple
+  instances of a group, when a `definition` has no element id, or when two `definitionExtract`
+  extensions in one scope share a canonical.
 - A FHIRPath expression that fails to evaluate does not throw. The failure is logged and the
   expression is treated as returning no results.
 - A `definitionExtractValue` that cannot be written, or a resource that cannot be built, does not

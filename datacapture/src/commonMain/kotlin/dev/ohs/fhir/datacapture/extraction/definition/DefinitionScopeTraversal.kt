@@ -89,31 +89,29 @@ internal fun applyQuestionnairePairToDefinitionScope(
   val anchorPath =
     definitionPath?.let { computeItemAnchorPath(pair.questionnaireItem, it.pathSegments) }
   // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate` inside
-  // a `Patient.name` group) is anchored at the resource root instead.
-  val baseAnchor =
-    if (anchorPath == null || anchorPath.startsWithPath(parentAnchor.path)) {
-      parentAnchor
-    } else {
-      resource.root
-    }
+  // a `Patient.name` group) is anchored at their nearest common ancestor instead.
+  val baseAnchor = anchorPath?.let(parentAnchor::nearestAnchorContaining) ?: parentAnchor
 
   // Several answers to a single-value element under a list element, e.g. a repeating
   // `Patient.identifier.value`: each answer gets its own list element, with the item's values and
   // child items, as if it were a repetition.
   val firstAnswer = pair.responseItem.answer.firstNotNullOfOrNull { it.elementValue }
-  if (
-    definitionPath != null &&
-      firstAnswer != null &&
-      pair.answerInstances.size > 1 &&
-      repeatsListElementPerValue(baseAnchor, definitionPath.pathSegments, firstAnswer)
-  ) {
+  val repeatedListParentPath =
+    if (definitionPath != null && firstAnswer != null && pair.answerInstances.size > 1) {
+      repeatedListElementParentPath(baseAnchor, definitionPath.pathSegments, firstAnswer)
+    } else {
+      null
+    }
+  if (repeatedListParentPath != null) {
+    // Only the last list element repeats: the answers share the elements above it.
+    val sharedAnchor = ensureDefinitionPathAnchor(baseAnchor, repeatedListParentPath)
     for (answer in pair.answerInstances) {
       applyQuestionnairePairToDefinitionScope(
         answer,
         resource,
         inputs,
         inheritedAllocateIds,
-        parentAnchor,
+        sharedAnchor,
       )
     }
     return
@@ -124,7 +122,9 @@ internal fun applyQuestionnairePairToDefinitionScope(
       if (it == baseAnchor.path) {
         baseAnchor
       } else {
-        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it)
+        ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it).also { anchor ->
+          if (pair.questionnaireItem.isGroup()) resource.claimGroupElement(anchor, pair)
+        }
       }
     }
 

@@ -31,6 +31,11 @@ import dev.ohs.fhir.model.r4.Questionnaire
  * directives whose canonical definition matches the scope's canonical are applied. Expressions are
  * evaluated in [scope]. A directive whose value cannot be written, e.g. a value of a type the
  * element does not take, is logged and skipped; the rest of the resource is still extracted.
+ *
+ * Each value is written from the nearest enclosing element that contains its path: [directAnchor]
+ * (the item's own element), else [parentAnchor] or an element above it. Directives of one item that
+ * write different properties below the same list element, e.g. `Patient.identifier.system` and
+ * `Patient.identifier.value`, share one new element.
  */
 internal fun applyDefinitionExtractValueDirectives(
   directives: List<DefinitionExtractValueConfig>,
@@ -39,17 +44,45 @@ internal fun applyDefinitionExtractValueDirectives(
   parentAnchor: AnchorContext,
   directAnchor: AnchorContext?,
 ) {
+  val siblingAnchors = mutableListOf<AnchorContext>()
+  val writtenPaths = mutableSetOf<Pair<AnchorContext, List<String>>>()
   directives.forEach { config ->
     val definitionPath = config.definitionFor(resource.canonical)?.pathSegments ?: return@forEach
     try {
-      applyDefinitionExtractValue(
-        config,
-        definitionPath,
-        resource,
-        scope,
-        parentAnchor,
-        directAnchor,
-      )
+      val rawValues =
+        config.expression?.expression?.value?.let(scope::evaluate)
+          ?: listOfNotNull(config.fixedValue?.elementValue)
+      if (rawValues.isEmpty()) {
+        return@forEach
+      }
+      val ancestor = (directAnchor ?: parentAnchor).nearestAnchorContaining(definitionPath)
+      val targetAnchor =
+        if (ancestor.path == definitionPath) {
+          // The anchor's own element, e.g. a fixed Identifier on a group mapped to that element.
+          ancestor
+        } else {
+          val valueAnchorPath = computeValueAnchorPath(definitionPath)
+          // An element created for a sibling directive, unless that directive wrote this path.
+          val sibling =
+            siblingAnchors
+              .filter {
+                it.path.size > ancestor.path.size &&
+                  valueAnchorPath.startsWithPath(it.path) &&
+                  (it to definitionPath) !in writtenPaths
+              }
+              .maxByOrNull { it.path.size }
+          ensureDefinitionPathAnchor(sibling ?: ancestor, valueAnchorPath).also { created ->
+            var anchor: AnchorContext? = created
+            while (anchor != null && anchor !== ancestor && anchor !in siblingAnchors) {
+              siblingAnchors += anchor
+              anchor = anchor.parent
+            }
+          }
+        }
+      writeValuesToDefinitionPath(targetAnchor, definitionPath, rawValues)
+      generateSequence(targetAnchor) { it.parent }
+        .takeWhile { it !== ancestor }
+        .forEach { writtenPaths += it to definitionPath }
     } catch (exception: InvalidExtractionInputException) {
       throw exception
     } catch (exception: Exception) {
@@ -61,38 +94,6 @@ internal fun applyDefinitionExtractValueDirectives(
       )
     }
   }
-}
-
-private fun applyDefinitionExtractValue(
-  config: DefinitionExtractValueConfig,
-  definitionPath: List<String>,
-  resource: ScopeResource,
-  scope: ExpressionScope,
-  parentAnchor: AnchorContext,
-  directAnchor: AnchorContext?,
-) {
-  val rawValues =
-    config.expression?.expression?.value?.let(scope::evaluate)
-      ?: listOfNotNull(config.fixedValue?.elementValue)
-  if (rawValues.isEmpty()) {
-    return
-  }
-
-  val targetAnchor =
-    when {
-      directAnchor != null && definitionPath.startsWithPath(directAnchor.path) -> directAnchor
-
-      parentAnchor.path.isNotEmpty() && definitionPath.startsWithPath(parentAnchor.path) ->
-        parentAnchor
-
-      else -> ensureDefinitionPathAnchor(resource.root, computeValueAnchorPath(definitionPath))
-    }
-
-  writeValuesToDefinitionPath(
-    anchor = targetAnchor,
-    fullPath = definitionPath,
-    rawValues = rawValues,
-  )
 }
 
 /**

@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
@@ -175,13 +176,50 @@ internal class ExtractionInputs(
 )
 
 /** The resource built for one `definitionExtract` scope: its canonical and its root node. */
-internal class ScopeResource(val canonical: String, val root: AnchorContext)
+internal class ScopeResource(val canonical: String, val root: AnchorContext) {
+  private val groupInstanceByElement =
+    mutableMapOf<FhirElementNode, QuestionnaireItemResponsePair>()
+
+  /**
+   * Records that the group instance [pair] created [anchor] for its `definition`.
+   *
+   * @throws InvalidExtractionInputException if another repetition of the same group already did.
+   *   The repetitions share the element only when it holds a single value, so each would overwrite
+   *   the other; SDC treats several values for a single-value element as an error.
+   */
+  fun claimGroupElement(anchor: AnchorContext, pair: QuestionnaireItemResponsePair) {
+    val other = groupInstanceByElement.getOrPut(anchor.node) { pair }
+    if (other !== pair && other.questionnaireItem.linkId == pair.questionnaireItem.linkId) {
+      throw InvalidExtractionInputException(
+        "Element '${anchor.path.joinToString(".")}' holds a single value but group " +
+          "'${pair.questionnaireItem.linkId.value.orEmpty()}' has several repetitions."
+      )
+    }
+  }
+}
 
 /**
  * Tracks the current write location inside the resource being built for one extraction scope.
  *
  * As the definition-extract rules walk group items, repeated collections, and descendant
  * definitions, the engine needs to remember which element being built corresponds to the current
- * resource path anchor.
+ * resource path anchor. [parent] is the anchor of the enclosing element, null for the resource.
  */
-internal class AnchorContext(val path: List<String>, val node: FhirElementNode)
+internal class AnchorContext(
+  val path: List<String>,
+  val node: FhirElementNode,
+  val parent: AnchorContext? = null,
+) {
+  /**
+   * This anchor or its nearest ancestor whose element contains [path]. An item whose definition is
+   * outside its parent's element (e.g. `Patient.contact.gender` in a `Patient.contact.name` group)
+   * is written from their common ancestor, per the SDC mapping table; at worst, the resource.
+   */
+  fun nearestAnchorContaining(path: List<String>): AnchorContext {
+    var anchor = this
+    while (!path.startsWithPath(anchor.path)) {
+      anchor = anchor.parent ?: break
+    }
+    return anchor
+  }
+}

@@ -50,23 +50,26 @@ internal fun writeValuesToDefinitionPath(
 }
 
 /**
- * True when [fullPath] below [anchor] ends in a single-value element under a list element, e.g.
- * `Patient.identifier.value`. SDC repeats the last list element on the path for each answer of a
- * repeating item, rather than putting several answers into one single-value element.
+ * When [fullPath] below [anchor] ends in a single-value element under a list element, e.g.
+ * `Patient.identifier.value`, the path of the element holding the last such list: SDC repeats the
+ * last list element on the path for each answer of a repeating item, rather than putting several
+ * answers into one single-value element. Null when the path has no such list element.
  */
-internal fun repeatsListElementPerValue(
+internal fun repeatedListElementParentPath(
   anchor: AnchorContext,
   fullPath: List<String>,
   sample: Any,
-): Boolean {
+): List<String>? {
   var descriptor = anchor.node.descriptor
-  var crossesList = false
-  for (segment in fullPath.drop(anchor.path.size).dropLast(1)) {
-    val field = descriptor.fhirField(segment)
-    crossesList = crossesList || field.isList
+  var listParentPath: List<String>? = null
+  for (index in anchor.path.size until fullPath.size - 1) {
+    val field = descriptor.fhirField(fullPath[index])
+    if (field.isList) {
+      listParentPath = fullPath.take(index)
+    }
     descriptor = field.valueDescriptor
   }
-  return crossesList && !descriptor.fhirField(fullPath.last(), sample).isList
+  return listParentPath.takeUnless { descriptor.fhirField(fullPath.last(), sample).isList }
 }
 
 /**
@@ -111,9 +114,10 @@ internal fun ensureDefinitionPathAnchor(
     "Anchor path '${anchorPath.joinToString(".")}' must extend parent anchor " +
       "'${parentAnchor.path.joinToString(".")}'."
   }
-  var node = parentAnchor.node
+  var anchor = parentAnchor
   for (segment in anchorPath.drop(parentAnchor.path.size)) {
-    node = node.child(node.field(segment))
+    val node = anchor.node.child(anchor.node.field(segment))
+    anchor = AnchorContext(path = anchor.path + segment, node = node, parent = anchor)
   }
-  return AnchorContext(path = anchorPath, node = node)
+  return anchor
 }

@@ -60,6 +60,34 @@ class DefinitionExtractionInputValidationTest {
   }
 
   @Test
+  fun failsWhenGroupMappedToSingularElementRepeats() {
+    val exception =
+      assertFailsWith<DataExtractionException> {
+        extract(
+          questionnaireJson(
+            patientGroup(
+              items =
+                group(
+                  "marital",
+                  definition = core("Patient.maritalStatus"),
+                  repeats = true,
+                  items = question("marital-text", definition = core("Patient.maritalStatus.text")),
+                )
+            )
+          ),
+          responseJson(
+            responseGroup(
+              "patient",
+              responseGroup("marital", answered("marital-text", string("Married"))),
+              responseGroup("marital", answered("marital-text", string("Single"))),
+            )
+          ),
+        )
+      }
+    assertTrue(exception.message.orEmpty().contains("maritalStatus"), exception.message)
+  }
+
+  @Test
   fun failsWhenItemDefinitionHasNoElementPath() {
     val exception =
       assertFailsWith<DataExtractionException> {
