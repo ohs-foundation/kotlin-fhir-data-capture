@@ -73,8 +73,6 @@ kotlin {
         implementation(libs.compass.geolocation.mobile)
         implementation(libs.compass.permissions.mobile)
         implementation(libs.material)
-        implementation(libs.moko.permissions.camera)
-        implementation(libs.moko.permissions.compose)
       }
     }
     commonMain.dependencies {
@@ -90,7 +88,6 @@ kotlin {
       implementation(libs.kermit)
       implementation(libs.kotlinx.serialization.json)
       implementation(libs.kotlinx.coroutines.core)
-      implementation(libs.kscan)
       implementation(libs.navigation.compose)
       implementation(libs.ohs.fhir.engine.get().toString()) {
         exclude(group = "dev.ohs.fhir", module = "fhir-model-r4")
@@ -108,8 +105,6 @@ kotlin {
       dependencies {
         implementation(libs.compass.geolocation.mobile)
         implementation(libs.compass.permissions.mobile)
-        implementation(libs.moko.permissions.camera)
-        implementation(libs.moko.permissions.compose)
       }
     }
 

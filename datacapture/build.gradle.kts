@@ -97,6 +97,7 @@ kotlin {
         implementation(libs.ohs.fhir.model)
         implementation(libs.ohs.fhir.path)
         implementation(libs.compass.geolocation)
+        implementation(libs.kscan)
       }
     }
 
@@ -144,10 +145,18 @@ kotlin {
       dependencies {
         implementation(libs.androidx.activity.compose)
         implementation(libs.compass.geolocation.mobile)
+        implementation(libs.moko.permissions.camera)
+        implementation(libs.moko.permissions.compose)
       }
     }
 
-    iosMain { dependencies { implementation(libs.compass.geolocation.mobile) } }
+    iosMain {
+      dependencies {
+        implementation(libs.compass.geolocation.mobile)
+        implementation(libs.moko.permissions.camera)
+        implementation(libs.moko.permissions.compose)
+      }
+    }
 
     jsMain { dependencies { implementation(libs.compass.geolocation.browser) } }
     wasmJsMain { dependencies { implementation(libs.compass.geolocation.browser) } }
