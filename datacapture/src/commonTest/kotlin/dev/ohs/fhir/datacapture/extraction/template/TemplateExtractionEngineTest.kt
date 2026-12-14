@@ -13,11 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package dev.ohs.fhir.datacapture.extraction
+package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extraction.template.TemplateEvaluationScope
-import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractionEngine
-import dev.ohs.fhir.datacapture.extraction.template.TemplateTreeProcessor
+import dev.ohs.fhir.datacapture.extraction.DataExtractionException
+import dev.ohs.fhir.datacapture.extraction.OmittedCondition
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -389,6 +388,163 @@ class TemplateExtractionEngineTest {
           resource.getValue("valueString").jsonPrimitive.content
       }
     assertEquals(setOf("phone-1" to "phone-1", "phone-2" to "phone-2"), extractedIds.toSet())
+  }
+
+  @Test
+  fun extractsTemplateOfItemNestedUnderAnswer() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "brand-template",
+              "status": "final",
+              "code": { "text": "brand" },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%context.answer.value.first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "smoker",
+              "type": "boolean",
+              "item": [
+                {
+                  "linkId": "brand",
+                  "type": "string",
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                      "extension": [
+                        { "url": "template", "valueReference": { "reference": "#brand-template" } }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    // R4 nests a question's child items under its answer.
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "http://example.org/Questionnaire/nested-under-answer",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "smoker",
+              "answer": [
+                {
+                  "valueBoolean": true,
+                  "item": [ { "linkId": "brand", "answer": [ { "valueString": "Acme" } ] } ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    assertEquals(
+      listOf("Acme"),
+      bundleEntryObjects(result).map {
+        it.getValue("resource").jsonObject.getValue("valueString").jsonPrimitive.content
+      },
+    )
+  }
+
+  @Test
+  fun evaluatesItemExpressionsAgainstItemWithResourceBoundToResponse() {
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/resource-variable",
+          "status": "active",
+          "contained": [
+            {
+              "resourceType": "Observation",
+              "id": "phone-template",
+              "status": "final",
+              "code": {
+                "text": "phone"
+              },
+              "valueString": "",
+              "_valueString": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtractValue",
+                    "valueString": "%resource.id + '/' + answer.value.where(%resource.status = 'completed').first()"
+                  }
+                ]
+              }
+            }
+          ],
+          "item": [
+            {
+              "linkId": "phone",
+              "type": "string",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+                  "extension": [
+                    {
+                      "url": "template",
+                      "valueReference": {
+                        "reference": "#phone-template"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "id": "qr-1",
+          "questionnaire": "http://example.org/Questionnaire/resource-variable",
+          "status": "completed",
+          "item": [
+            {
+              "linkId": "phone",
+              "answer": [ { "valueString": "phone-1" } ]
+            }
+          ]
+        }
+        """
+      )
+
+    val result = TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
+
+    // Relative paths resolve against the item, while `%resource` is the QuestionnaireResponse.
+    val observation = bundleEntryObjects(result).single().getValue("resource").jsonObject
+    assertEquals("qr-1/phone-1", observation.getValue("valueString").jsonPrimitive.content)
   }
 
   @Test
@@ -785,6 +941,71 @@ class TemplateExtractionEngineTest {
   }
 
   @Test
+  fun leavesOutEntryPropertyWhoseExpressionFailsOrHasNoValue() {
+    // SDC: "If no value is evaluated, then the element is not extracted", and an expression error
+    // or an incompatible result is logged and processing continues with the next property.
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/entry-properties",
+          "status": "active",
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+              "extension": [
+                { "url": "template", "valueReference": { "reference": "#patient-template" } },
+                { "url": "fullUrl", "valueString": "'urn:uuid:' + item.where(" },
+                { "url": "resourceId", "valueString": "item.where(linkId = 'none').answer.value" },
+                { "url": "ifNoneExist", "valueString": "'identifier=' + item.where(" },
+                { "url": "ifMatch", "valueString": "item.where(linkId = 'none').answer.value" },
+                { "url": "ifNoneMatch", "valueString": "%resource" },
+                { "url": "ifModifiedSince", "valueString": "'not an instant'" }
+              ]
+            }
+          ],
+          "contained": [
+            { "resourceType": "Patient", "id": "patient-template", "active": true }
+          ]
+        }
+        """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "http://example.org/Questionnaire/entry-properties",
+          "status": "completed"
+        }
+        """
+      )
+
+    val outcome = TemplateExtractionEngine.extractWithOutcome(questionnaire, questionnaireResponse)
+    val entry = outcome.bundle.entry.single()
+
+    val request = entry.request
+    assertEquals("POST" to "Patient", request?.method?.value?.code to request?.url?.value)
+    assertEquals(null, request?.ifNoneExist)
+    assertEquals(null, request?.ifMatch)
+    assertEquals(null, request?.ifNoneMatch)
+    assertEquals(null, request?.ifModifiedSince)
+    // A fullUrl expression that fails is treated as having no value: a new urn:uuid is allocated.
+    val fullUrl = entry.fullUrl?.value.orEmpty()
+    assertTrue(fullUrl.startsWith("urn:uuid:"))
+    // The conditions left out are reported; `ifModifiedSince` is not a condition on the write.
+    assertEquals(
+      listOf(
+        OmittedCondition(fullUrl, "ifNoneMatch", "%resource"),
+        OmittedCondition(fullUrl, "ifMatch", "item.where(linkId = 'none').answer.value"),
+        OmittedCondition(fullUrl, "ifNoneExist", "'identifier=' + item.where("),
+      ),
+      outcome.omittedConditions,
+    )
+  }
+
+  @Test
   fun requiresContainedTemplateReferenceBeforeExtraction() {
     val questionnaire =
       questionnaire(
@@ -822,7 +1043,7 @@ class TemplateExtractionEngineTest {
       )
 
     val throwable =
-      assertFailsWith<IllegalArgumentException> {
+      assertFailsWith<DataExtractionException> {
         TemplateExtractionEngine.extract(questionnaire, questionnaireResponse)
       }
 
