@@ -22,7 +22,9 @@ import dev.ohs.fhir.datacapture.extensions.findContainedResource
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
+import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.OmittedCondition
 import dev.ohs.fhir.datacapture.extraction.evaluateEntryString
 import dev.ohs.fhir.datacapture.extraction.evaluateFullUrl
 import dev.ohs.fhir.datacapture.extraction.newUuidUrn
@@ -79,14 +81,28 @@ object TemplateExtractionEngine {
    *   cannot be resolved to a contained resource, or if template evaluation encounters a fatal
    *   extraction error.
    */
-  fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle {
+  fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle =
+    extractWithOutcome(questionnaire, questionnaireResponse).bundle
+
+  /**
+   * Runs template extraction like [extract], and also returns the conditional request headers of
+   * `templateExtract` extensions that were left out of the entries because their expressions have
+   * no value or fail to evaluate. Check them before submitting the Bundle when an unconditional
+   * request is not acceptable, see [ExtractionOutcome].
+   *
+   * @throws DataExtractionException like [extract]
+   */
+  fun extractWithOutcome(
+    questionnaire: Questionnaire,
+    questionnaireResponse: QuestionnaireResponse,
+  ): ExtractionOutcome {
     requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
     if (!canExtract(questionnaire)) {
       Logger.w(
         "The Questionnaire does not declare template-based extraction. Returning an empty transaction bundle."
       )
-      return Bundle(type = questionnaire.extractedBundleType())
+      return ExtractionOutcome(Bundle(type = questionnaire.extractedBundleType()), emptyList())
     }
 
     val missingTemplateReferences = questionnaire.missingTemplateReferences()
@@ -96,6 +112,7 @@ object TemplateExtractionEngine {
       )
     }
 
+    val omittedConditions = mutableListOf<OmittedCondition>()
     try {
       val rootVariables = allocateIdVariables(questionnaire.allocateIdVariableNames)
       val questionnaireContext =
@@ -115,7 +132,7 @@ object TemplateExtractionEngine {
           .orEmpty()
       val entries =
         questionnaire.templateExtractExtensions.mapNotNull { definition ->
-          extractTemplate(definition, questionnaireContext, "Questionnaire")
+          extractTemplate(definition, questionnaireContext, "Questionnaire", omittedConditions)
         }
       val traversedEntries =
         traverseQuestionnaireItems(
@@ -124,11 +141,16 @@ object TemplateExtractionEngine {
           questionnaireItems = questionnaire.item,
           responseItems = questionnaireResponse.item,
           inheritedVariables = rootVariables,
+          omittedConditions = omittedConditions,
         )
 
-      return Bundle(
-        type = questionnaire.extractedBundleType(),
-        entry = rootBundleEntries + entries + traversedEntries,
+      return ExtractionOutcome(
+        bundle =
+          Bundle(
+            type = questionnaire.extractedBundleType(),
+            entry = rootBundleEntries + entries + traversedEntries,
+          ),
+        omittedConditions = omittedConditions,
       )
     } catch (exception: DataExtractionException) {
       throw exception
@@ -157,6 +179,7 @@ object TemplateExtractionEngine {
     questionnaireItems: List<Questionnaire.Item>,
     responseItems: List<QuestionnaireResponse.Item>,
     inheritedVariables: Map<String, Any?>,
+    omittedConditions: MutableList<OmittedCondition>,
   ): List<Bundle.Entry> {
     val responseItemsByLinkId = responseItems.groupBy { it.linkId.value }
     return questionnaireItems.flatMap { questionnaireItem ->
@@ -181,6 +204,7 @@ object TemplateExtractionEngine {
               definition = definition,
               scope = scope,
               path = questionnaireItem.linkId.value ?: "Questionnaire.item",
+              omittedConditions = omittedConditions,
             )
           }
 
@@ -192,6 +216,7 @@ object TemplateExtractionEngine {
               questionnaireItems = questionnaireItem.item,
               responseItems = occurrence.childResponseItems,
               inheritedVariables = currentVariables,
+              omittedConditions = omittedConditions,
             )
           } else {
             emptyList()
@@ -206,6 +231,7 @@ object TemplateExtractionEngine {
     definition: TemplateExtractDefinition,
     scope: TemplateEvaluationScope,
     path: String,
+    omittedConditions: MutableList<OmittedCondition>,
   ): Bundle.Entry? {
     val templateResource =
       scope.questionnaire.findContainedResource(definition.templateReference)
@@ -235,7 +261,14 @@ object TemplateExtractionEngine {
     val resourceJson =
       processedResources.first().withResolvedResourceId(definition, templateId, scope, path)
     val extractedResource = FhirPathService.jsonToResource(resourceJson, path)
-    return createBundleEntry(definition, scope, path, resourceType, extractedResource)
+    return createBundleEntry(
+      definition,
+      scope,
+      path,
+      resourceType,
+      extractedResource,
+      omittedConditions,
+    )
   }
 
   private fun extractBundleTemplate(
@@ -305,6 +338,7 @@ object TemplateExtractionEngine {
     path: String,
     resourceType: String,
     extractedResource: Resource,
+    omittedConditions: MutableList<OmittedCondition>,
   ): Bundle.Entry {
     val evaluate = { expression: String -> evaluateExpression(expression, scope) }
     return definition.entryExpressions.toBundleEntry(
@@ -313,6 +347,7 @@ object TemplateExtractionEngine {
       fullUrl = definition.entryExpressions.evaluateFullUrl(evaluate, path),
       evaluate = evaluate,
       path = path,
+      onOmittedCondition = omittedConditions::add,
     )
   }
 

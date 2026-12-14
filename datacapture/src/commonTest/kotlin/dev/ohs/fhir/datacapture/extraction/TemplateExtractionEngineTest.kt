@@ -983,8 +983,8 @@ class TemplateExtractionEngineTest {
         """
       )
 
-    val entry =
-      TemplateExtractionEngine.extract(questionnaire, questionnaireResponse).entry.single()
+    val outcome = TemplateExtractionEngine.extractWithOutcome(questionnaire, questionnaireResponse)
+    val entry = outcome.bundle.entry.single()
 
     val request = entry.request
     assertEquals("POST" to "Patient", request?.method?.value?.code to request?.url?.value)
@@ -993,7 +993,17 @@ class TemplateExtractionEngineTest {
     assertEquals(null, request?.ifNoneMatch)
     assertEquals(null, request?.ifModifiedSince)
     // A fullUrl expression that fails is treated as having no value: a new urn:uuid is allocated.
-    assertTrue(entry.fullUrl?.value.orEmpty().startsWith("urn:uuid:"))
+    val fullUrl = entry.fullUrl?.value.orEmpty()
+    assertTrue(fullUrl.startsWith("urn:uuid:"))
+    // The conditions left out are reported; `ifModifiedSince` is not a condition on the write.
+    assertEquals(
+      listOf(
+        OmittedCondition(fullUrl, "ifNoneMatch", "%resource"),
+        OmittedCondition(fullUrl, "ifMatch", "item.where(linkId = 'none').answer.value"),
+        OmittedCondition(fullUrl, "ifNoneExist", "'identifier=' + item.where("),
+      ),
+      outcome.omittedConditions,
+    )
   }
 
   @Test

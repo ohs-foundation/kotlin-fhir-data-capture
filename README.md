@@ -328,6 +328,12 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
 - The returned `Bundle` contains one entry per extracted resource. Its `type` is `transaction`,
   unless a template `Bundle` is declared, in which case it is the `type` of that template
   `Bundle`. It has no entries when `TemplateExtractionEngine.canExtract()` is `false`.
+- `TemplateExtractionEngine.extractWithOutcome()` returns the same `Bundle` as an `ExtractionOutcome`, together
+  with `omittedConditions`: each `ifMatch`, `ifNoneMatch`, or `ifNoneExist` header that a
+  `templateExtract` declares but that was left out because its expression has no value or fails to
+  evaluate. SDC still extracts such an entry, so its request is unconditional: a create can
+  duplicate a resource, and an update can overwrite a newer version. Check `omittedConditions`
+  before you submit the `Bundle` if that is not acceptable.
 
 **Errors**
 
@@ -414,6 +420,12 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
   model and is a synchronous, non-suspending function.
 - The returned `Bundle` contains one entry per extracted resource. Its `type` is `transaction`.
   It has no entries when `DefinitionExtractionEngine.canExtract()` is `false`.
+- `DefinitionExtractionEngine.extractWithOutcome()` returns the same `Bundle` as an `ExtractionOutcome`, together
+  with `omittedConditions`: each `ifMatch`, `ifNoneMatch`, or `ifNoneExist` header that a
+  `definitionExtract` declares but that was left out because its expression has no value or fails to
+  evaluate. SDC still extracts such an entry, so its request is unconditional: a create can
+  duplicate a resource, and an update can overwrite a newer version. Check `omittedConditions`
+  before you submit the `Bundle` if that is not acceptable.
 - The resource type is taken from a core resource canonical, or from the element ids used with a
   profile canonical. Otherwise it is taken from the optional `resolveProfileResourceType`
   argument.

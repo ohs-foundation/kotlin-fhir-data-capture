@@ -16,7 +16,9 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extraction.EntryExpressions
+import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.OmittedCondition
 import dev.ohs.fhir.datacapture.extraction.canonicalMatches
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.datacapture.extraction.tree.isChoiceVariantOf
@@ -178,8 +180,9 @@ internal class ItemInstance(
 }
 
 /**
- * One call of [DefinitionExtractionEngine.extract]: its inputs, shared by every resource it
- * extracts, and the `fullUrl`s of the resources it had to leave out.
+ * One call of [DefinitionExtractionEngine.extractWithOutcome]: its inputs, shared by every resource
+ * it extracts, the `fullUrl`s of the resources it had to leave out, and the conditional request
+ * headers it left out.
  */
 internal class ExtractionRun(
   val questionnaire: Questionnaire,
@@ -191,6 +194,9 @@ internal class ExtractionRun(
    * [requireNoReferenceToDroppedEntries].
    */
   val droppedFullUrls = mutableListOf<String>()
+
+  /** The conditional request headers left out of the extracted entries, see [ExtractionOutcome]. */
+  val omittedConditions = mutableListOf<OmittedCondition>()
 }
 
 /**

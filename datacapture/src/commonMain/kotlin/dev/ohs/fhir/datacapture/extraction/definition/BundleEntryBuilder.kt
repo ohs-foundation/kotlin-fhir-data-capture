@@ -61,6 +61,7 @@ internal fun extractEntryOrNull(
         fullUrl = fullUrl,
         evaluate = context::evaluate,
         path = description,
+        onOmittedCondition = context.extraction.omittedConditions::add,
       )
     }
   if (entry == null) {

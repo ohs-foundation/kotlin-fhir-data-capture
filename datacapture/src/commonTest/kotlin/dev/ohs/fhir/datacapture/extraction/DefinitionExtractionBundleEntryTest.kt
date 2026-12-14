@@ -339,8 +339,8 @@ class DefinitionExtractionBundleEntryTest {
   fun leavesOutEntryPropertyWhoseExpressionFailsOrHasNoValue() {
     // SDC: "If no value is evaluated, then the element is not extracted", and an expression error
     // is logged and processing continues with the next property. The entries are still extracted.
-    val bundle =
-      extract(
+    val outcome =
+      extractWithOutcome(
         questionnaireJson(
           """
           ${group(
@@ -375,6 +375,7 @@ class DefinitionExtractionBundleEntryTest {
           """
         ),
       )
+    val bundle = outcome.bundle
 
     assertEquals(
       listOf(listOf("Broken"), listOf("Empty")),
@@ -390,5 +391,16 @@ class DefinitionExtractionBundleEntryTest {
     }
     // A fullUrl expression that fails is treated as having no value: a new urn:uuid is allocated.
     assertUrnUuid(bundle.entry.first().fullUrlValue)
+    // The conditions left out are reported; `ifModifiedSince` is not a condition on the write.
+    val (broken, empty) = bundle.entry.map { it.fullUrlValue }
+    assertEquals(
+      listOf(
+        OmittedCondition(broken, "ifNoneExist", "'family=' + item.where("),
+        OmittedCondition(empty, "ifNoneMatch", "item.where(linkId = 'nid').answer.value"),
+        OmittedCondition(empty, "ifMatch", "item.where(linkId = 'nid').answer.value"),
+        OmittedCondition(empty, "ifNoneExist", "item.where(linkId = 'nid').answer.value"),
+      ),
+      outcome.omittedConditions,
+    )
   }
 }

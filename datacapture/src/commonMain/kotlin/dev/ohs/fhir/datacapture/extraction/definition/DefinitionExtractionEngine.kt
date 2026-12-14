@@ -18,6 +18,7 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.hasDefinitionExtractRecursively
+import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
 import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.model.r4.Bundle
@@ -67,7 +68,22 @@ object DefinitionExtractionEngine {
     questionnaire: Questionnaire,
     questionnaireResponse: QuestionnaireResponse,
     resolveProfileResourceType: ((String) -> String?)? = null,
-  ): Bundle {
+  ): Bundle =
+    extractWithOutcome(questionnaire, questionnaireResponse, resolveProfileResourceType).bundle
+
+  /**
+   * Extracts resources like [extract], and also returns the conditional request headers that were
+   * left out of the entries because their expressions have no value or fail to evaluate. Check them
+   * before submitting the Bundle when an unconditional request is not acceptable, see
+   * [ExtractionOutcome].
+   *
+   * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException like [extract]
+   */
+  fun extractWithOutcome(
+    questionnaire: Questionnaire,
+    questionnaireResponse: QuestionnaireResponse,
+    resolveProfileResourceType: ((String) -> String?)? = null,
+  ): ExtractionOutcome {
     requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
     val topLevelItems =
@@ -99,6 +115,9 @@ object DefinitionExtractionEngine {
       )
     }
 
-    return Bundle(type = Enumeration(value = Bundle.BundleType.Transaction), entry = entries)
+    return ExtractionOutcome(
+      bundle = Bundle(type = Enumeration(value = Bundle.BundleType.Transaction), entry = entries),
+      omittedConditions = extraction.omittedConditions,
+    )
   }
 }

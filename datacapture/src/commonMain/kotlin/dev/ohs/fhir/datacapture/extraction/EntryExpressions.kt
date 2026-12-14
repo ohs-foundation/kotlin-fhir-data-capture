@@ -71,7 +71,9 @@ internal fun EntryExpressions.evaluateFullUrl(
  * SDC: "If no value is evaluated, then the element is not extracted", so a header whose expression
  * has no result is left out, and the entry is still extracted. An expression that fails, or whose
  * result is not of the header's type, is logged and treated the same way: "the extraction engine
- * SHALL log the error and continue processing the next property".
+ * SHALL log the error and continue processing the next property". Each `ifMatch`, `ifNoneMatch` and
+ * `ifNoneExist` header left out that way is passed to [onOmittedCondition], see
+ * [ExtractionOutcome].
  */
 internal fun EntryExpressions.toBundleEntry(
   resource: Resource,
@@ -79,7 +81,15 @@ internal fun EntryExpressions.toBundleEntry(
   fullUrl: String,
   evaluate: (String) -> List<Any>,
   path: String,
+  onOmittedCondition: (OmittedCondition) -> Unit,
 ): Bundle.Entry {
+  fun condition(header: String, expression: String?): FhirString.Builder? {
+    if (expression == null) return null
+    val value = evaluateEntryString(expression, "$path.$header", evaluate)
+    if (value == null) onOmittedCondition(OmittedCondition(fullUrl, header, expression))
+    return value?.toFhirString()
+  }
+
   val resourceId = resource.id?.takeIf { it.isNotBlank() }
   val request =
     Bundle.Entry.Request.Builder(
@@ -93,14 +103,9 @@ internal fun EntryExpressions.toBundleEntry(
           },
       )
       .apply {
-        ifNoneMatch =
-          evaluateEntryString(this@toBundleEntry.ifNoneMatch, "$path.ifNoneMatch", evaluate)
-            ?.toFhirString()
-        ifMatch =
-          evaluateEntryString(this@toBundleEntry.ifMatch, "$path.ifMatch", evaluate)?.toFhirString()
-        ifNoneExist =
-          evaluateEntryString(this@toBundleEntry.ifNoneExist, "$path.ifNoneExist", evaluate)
-            ?.toFhirString()
+        ifNoneMatch = condition("ifNoneMatch", this@toBundleEntry.ifNoneMatch)
+        ifMatch = condition("ifMatch", this@toBundleEntry.ifMatch)
+        ifNoneExist = condition("ifNoneExist", this@toBundleEntry.ifNoneExist)
         ifModifiedSince =
           evaluateEntryInstant(
               this@toBundleEntry.ifModifiedSince,
