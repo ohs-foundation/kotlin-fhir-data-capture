@@ -98,17 +98,12 @@ private fun singleValue(
   elementPath: List<String>,
   failOnMultipleValues: Boolean,
 ): Any {
-  if (values.size > 1 && failOnMultipleValues) {
-    throw InvalidExtractionInputException(
-      "Element '${elementPath.joinToString(".")}' holds a single value but received " +
-        "${values.size} answers."
-    )
-  }
   if (values.size > 1) {
-    Logger.w(
-      "Element '${elementPath.joinToString(".")}' holds a single value but received " +
-        "${values.size} values. Using the first value and discarding the rest."
-    )
+    val message =
+      "Element '${elementPath.toDottedPath()}' holds a single value but received ${values.size} " +
+        "values."
+    if (failOnMultipleValues) throw InvalidExtractionInputException(message)
+    Logger.w("$message Using the first value and discarding the rest.")
   }
   return values.first()
 }
@@ -123,8 +118,8 @@ private fun singleValue(
  */
 internal fun extendAnchor(parentAnchor: ElementAnchor, anchorPath: List<String>): ElementAnchor {
   require(anchorPath.startsWithPath(parentAnchor.path)) {
-    "Anchor path '${anchorPath.joinToString(".")}' must extend parent anchor " +
-      "'${parentAnchor.path.joinToString(".")}'."
+    "Anchor path '${anchorPath.toDottedPath()}' must extend parent anchor " +
+      "'${parentAnchor.path.toDottedPath()}'."
   }
   var anchor = parentAnchor
   for (segment in anchorPath.drop(parentAnchor.path.size)) {
@@ -151,3 +146,6 @@ internal fun valueAnchorPath(elementPath: List<String>): List<String> =
 /** True when this path is [prefix] or below it. */
 internal fun List<String>.startsWithPath(prefix: List<String>): Boolean =
   size >= prefix.size && take(prefix.size) == prefix
+
+/** This element path as it appears in an element id, without the resource type: `name.family`. */
+internal fun List<String>.toDottedPath(): String = joinToString(".")

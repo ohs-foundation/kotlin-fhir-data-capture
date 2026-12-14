@@ -15,16 +15,14 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.elementValue
-import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 
 /**
  * Writes the `definitionExtractValue` extensions in [extractValues] that are for [resource]'s
  * canonical into [resource]. Each writes its fixed value, or the result of its FHIRPath expression
  * evaluated in [context], into the element its `definition` names. An extension whose value cannot
- * be written, e.g. a value of a type the element does not take, is logged and skipped; the rest of
- * the resource is still extracted.
+ * be written, e.g. a value of a type the element does not take, is logged and skipped, see
+ * [skipOnError]; the rest of the resource is still extracted.
  *
  * Each value is written from the nearest element that contains its path: [directAnchor] (the
  * element of the item that declares the extensions), else [parentAnchor] or an element above it.
@@ -38,58 +36,71 @@ internal fun applyDefinitionExtractValues(
   parentAnchor: ElementAnchor,
   directAnchor: ElementAnchor?,
 ) {
-  // Elements created for earlier extensions of this item, and the paths each of them was written
-  // through: a later extension reuses such an element, e.g. the Identifier created for
-  // `identifier.system` takes `identifier.value`, unless it already wrote that same path.
-  val createdAnchors = mutableListOf<ElementAnchor>()
-  val writtenPaths = mutableSetOf<Pair<ElementAnchor, List<String>>>()
-  extractValues.forEach { extractValue ->
-    val definition = extractValue.definitionFor(resource.canonical) ?: return@forEach
-    val elementPath = definition.elementPath
-    try {
+  val writer = ExtractValueWriter(directAnchor ?: parentAnchor)
+  for (extractValue in extractValues) {
+    val definition = extractValue.definitionFor(resource.canonical) ?: continue
+    skipOnError({
+      "Skipping definitionExtractValue '${extractValue.definition}' because its value could not " +
+        "be written."
+    }) {
       resource.requireWritable(definition)
       val values =
         extractValue.expression?.expression?.value?.let(context::evaluate)
           ?: listOfNotNull(extractValue.fixedValue?.elementValue)
-      if (values.isEmpty()) {
-        return@forEach
+      if (values.isNotEmpty()) {
+        writer.write(definition.elementPath, values)
       }
-      val ancestor = (directAnchor ?: parentAnchor).nearestAnchorContaining(elementPath)
-      val targetAnchor =
-        if (ancestor.path == elementPath) {
-          // The anchor's own element, e.g. a fixed Identifier on a group mapped to that element.
-          ancestor
-        } else {
-          val anchorPath = valueAnchorPath(elementPath)
-          val reusable =
-            createdAnchors
-              .filter {
-                it.path.size > ancestor.path.size &&
-                  anchorPath.startsWithPath(it.path) &&
-                  (it to elementPath) !in writtenPaths
-              }
-              .maxByOrNull { it.path.size }
-          extendAnchor(reusable ?: ancestor, anchorPath).also { created ->
-            var anchor: ElementAnchor? = created
-            while (anchor != null && anchor !== ancestor && anchor !in createdAnchors) {
-              createdAnchors += anchor
-              anchor = anchor.parent
-            }
-          }
-        }
-      writeValues(targetAnchor, elementPath, values)
-      generateSequence(targetAnchor) { it.parent }
-        .takeWhile { it !== ancestor }
-        .forEach { writtenPaths += it to elementPath }
-    } catch (exception: InvalidExtractionInputException) {
-      throw exception
-    } catch (exception: Exception) {
-      // SDC: log the error and continue as if the extension produced no data.
-      Logger.w(
-        "Skipping definitionExtractValue '${extractValue.definition}' because its value could " +
-          "not be written.",
-        exception,
-      )
     }
+  }
+}
+
+/**
+ * Writes the `definitionExtractValue` values of one item, starting from [startAnchor], so that
+ * values below the same list element share one new element.
+ *
+ * An element created for an earlier value is reused by a later one below it, e.g. the Identifier
+ * created for `identifier.system` takes `identifier.value`, unless a value already wrote that same
+ * path through it: a second `identifier.system` gets a new Identifier.
+ */
+private class ExtractValueWriter(private val startAnchor: ElementAnchor) {
+  private val createdAnchors = mutableListOf<ElementAnchor>()
+  private val writtenPaths = mutableSetOf<Pair<ElementAnchor, List<String>>>()
+
+  fun write(elementPath: List<String>, values: List<Any>) {
+    val ancestor = startAnchor.nearestAnchorContaining(elementPath)
+    val target =
+      if (ancestor.path == elementPath) {
+        // The anchor's own element, e.g. a fixed Identifier on a group mapped to that element.
+        ancestor
+      } else {
+        reuseOrCreateAnchor(ancestor, elementPath)
+      }
+    writeValues(target, elementPath, values)
+    generateSequence(target) { it.parent }
+      .takeWhile { it !== ancestor }
+      .forEach { writtenPaths += it to elementPath }
+  }
+
+  /** The anchor to write [elementPath] from: below [ancestor], reused or created. */
+  private fun reuseOrCreateAnchor(
+    ancestor: ElementAnchor,
+    elementPath: List<String>,
+  ): ElementAnchor {
+    val anchorPath = valueAnchorPath(elementPath)
+    val reusable =
+      createdAnchors
+        .filter {
+          it.path.size > ancestor.path.size &&
+            anchorPath.startsWithPath(it.path) &&
+            (it to elementPath) !in writtenPaths
+        }
+        .maxByOrNull { it.path.size }
+    val created = extendAnchor(reusable ?: ancestor, anchorPath)
+    var anchor: ElementAnchor? = created
+    while (anchor != null && anchor !== ancestor && anchor !in createdAnchors) {
+      createdAnchors += anchor
+      anchor = anchor.parent
+    }
+    return created
   }
 }

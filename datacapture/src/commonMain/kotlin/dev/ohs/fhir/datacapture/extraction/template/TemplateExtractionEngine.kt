@@ -140,19 +140,15 @@ object TemplateExtractionEngine {
   }
 
   /**
-   * Walks the Questionnaire item tree in lockstep with the matching QuestionnaireResponse items.
+   * Walks [questionnaireItems] together with their matching [responseItems], by `linkId`, and
+   * extracts the item-level templates. The child items are matched only against the response items
+   * of their own parent occurrence.
    *
-   * For the current sibling level, the response items are indexed by `linkId` so each Questionnaire
-   * item can retrieve its matching response items in constant time instead of scanning the full
-   * list repeatedly. This lookup is intentionally scoped to the current branch of the response
-   * tree: when recursion moves into child items, the child response items from that branch become
-   * the next input so nested extraction only sees the responses that belong to the current parent
-   * context.
-   *
-   * Each matched item is normalized into one or more extraction contexts to support repeated groups
-   * and repeating questions, item-level templates are evaluated for each logical occurrence, and
-   * any allocated `%variables` are carried forward to descendants. Every matching response item is
-   * extracted, including several for a non-repeating Questionnaire item.
+   * Each item's matching response items are split into occurrences (see [toOccurrences]): one per
+   * repetition of a repeating group and one per answer of a repeating question. Item-level
+   * templates are extracted once per occurrence, and its `extractAllocateId` variables are passed
+   * down to the items below it. Every matching response item is extracted, including several for a
+   * non-repeating Questionnaire item.
    */
   private fun traverseQuestionnaireItems(
     questionnaire: Questionnaire,

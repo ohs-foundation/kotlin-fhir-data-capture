@@ -243,7 +243,7 @@ internal class ExtractedResource(
       groupInstancesByElement.getOrPut(anchor.node) { mutableMapOf() }.getOrPut(linkId) { group }
     if (other !== group) {
       throw InvalidExtractionInputException(
-        "Element '${anchor.path.joinToString(".")}' holds a single value but group '$linkId' has " +
+        "Element '${anchor.path.toDottedPath()}' holds a single value but group '$linkId' has " +
           "several repetitions."
       )
     }
@@ -273,7 +273,7 @@ internal class ExtractedResource(
         (choiceName != null && fields.any { it.isChoiceVariantOf(choiceName) })
     if (isAnswered) {
       throw InvalidExtractionInputException(
-        "Element '${elementPath.joinToString(".")}' holds a single value but received answers from " +
+        "Element '${elementPath.toDottedPath()}' holds a single value but received answers from " +
           "several items."
       )
     }

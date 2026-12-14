@@ -15,7 +15,6 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.elementValue
 import dev.ohs.fhir.datacapture.extensions.isGroup
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
@@ -80,7 +79,7 @@ private fun extractEntriesDeclaredOn(
  *
  * An item that cannot be written, e.g. because its `definition` names an element that does not
  * exist, is logged and skipped with the items below it, and the rest of the resource is still
- * extracted: SDC asks for extraction errors to be logged and for processing to continue.
+ * extracted, see [skipOnError].
  */
 internal fun writeItemIntoResource(
   item: ItemInstance,
@@ -92,16 +91,11 @@ internal fun writeItemIntoResource(
   if (!item.hasAnswerValueInTree) {
     return
   }
-  try {
+  skipOnError({
+    "Skipping item '${item.questionnaireItem.linkId.value.orEmpty()}' in definition-based " +
+      "extraction because it could not be written."
+  }) {
     writeItemIntoResourceOrThrow(item, resource, extraction, inheritedAllocateIds, parentAnchor)
-  } catch (exception: InvalidExtractionInputException) {
-    throw exception
-  } catch (exception: Exception) {
-    Logger.w(
-      "Skipping item '${item.questionnaireItem.linkId.value.orEmpty()}' in definition-based " +
-        "extraction because it could not be written.",
-      exception,
-    )
   }
 }
 
@@ -113,32 +107,13 @@ private fun writeItemIntoResourceOrThrow(
   inheritedAllocateIds: Map<String, String>,
   parentAnchor: ElementAnchor,
 ) {
-  val questionnaireItem = item.questionnaireItem
-  val allocateIds = inheritedAllocateIds + item.allocateIds
-  val definition = item.definitionFor(resource.canonical)
-  definition?.let(resource::requireWritable)
-  if (definition?.elementPath?.isEmpty() == true && !questionnaireItem.isGroup) {
-    throw InvalidExtractionInputException(
-      "Question '${questionnaireItem.linkId.value.orEmpty()}' has definition " +
-        "'${questionnaireItem.definition?.value}', which names a resource and not one of its " +
-        "elements."
-    )
-  }
-  val anchorPath = definition?.let { itemAnchorPath(questionnaireItem, it.elementPath) }
+  val definition = item.writableDefinitionFor(resource)
+  val anchorPath = definition?.let { itemAnchorPath(item.questionnaireItem, it.elementPath) }
   // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate` inside
   // a `Patient.name` group) is anchored at their nearest common ancestor instead.
   val baseAnchor = anchorPath?.let(parentAnchor::nearestAnchorContaining) ?: parentAnchor
 
-  // Several answers to a single-value element under a list element, e.g. a repeating
-  // `Patient.identifier.value`: each answer gets its own list element, with the item's values and
-  // child items, as if it were a repetition.
-  val sampleAnswerValue = item.responseItem.answer.firstNotNullOfOrNull { it.elementValue }
-  val repeatedListParentPath =
-    if (definition != null && sampleAnswerValue != null && item.answerInstances.size > 1) {
-      repeatedListElementParentPath(baseAnchor, definition.elementPath, sampleAnswerValue)
-    } else {
-      null
-    }
+  val repeatedListParentPath = definition?.let { item.repeatedListParentPath(it, baseAnchor) }
   if (repeatedListParentPath != null) {
     // Only the last list element repeats: the answers share the elements above it.
     val sharedAnchor = extendAnchor(baseAnchor, repeatedListParentPath)
@@ -157,22 +132,13 @@ private fun writeItemIntoResourceOrThrow(
   val directAnchor =
     anchorPath?.let {
       val anchor = if (it == baseAnchor.path) baseAnchor else extendAnchor(baseAnchor, it)
-      if (questionnaireItem.isGroup) resource.recordGroupElement(anchor, item)
+      if (item.questionnaireItem.isGroup) resource.recordGroupElement(anchor, item)
       anchor
     }
-
-  if (!questionnaireItem.isGroup && definition != null) {
-    val answerValues = item.responseItem.answer.mapNotNull { it.elementValue }
-    if (answerValues.isNotEmpty()) {
-      writeValues(
-        anchor = directAnchor ?: resource.root,
-        elementPath = definition.elementPath,
-        values = answerValues,
-        answersOf = resource,
-      )
-    }
+  if (definition != null) {
+    item.writeAnswers(definition, resource, directAnchor ?: resource.root)
   }
-
+  val allocateIds = inheritedAllocateIds + item.allocateIds
   applyDefinitionExtractValues(
     extractValues = item.definitionExtractValues,
     resource = resource,
@@ -180,14 +146,13 @@ private fun writeItemIntoResourceOrThrow(
       ExpressionContext(
         extraction = extraction,
         base = item.responseItem,
-        questionnaireItem = questionnaireItem,
+        questionnaireItem = item.questionnaireItem,
         allocateIds = allocateIds,
         answerAllocateIds = item.answerAllocateIds,
       ),
     parentAnchor = parentAnchor,
     directAnchor = directAnchor,
   )
-
   for (instance in item.answerInstancesOrSelf) {
     for (child in instance.children) {
       if (child.startsOwnScopeFor(resource.canonical)) continue
@@ -199,5 +164,55 @@ private fun writeItemIntoResourceOrThrow(
         parentAnchor = directAnchor ?: parentAnchor,
       )
     }
+  }
+}
+
+/**
+ * The item's `definition`, when it is for [resource]'s canonical; null otherwise.
+ *
+ * @throws IllegalArgumentException if [resource] cannot take the element, see
+ *   [ExtractedResource.requireWritable]
+ * @throws InvalidExtractionInputException if a question's `definition` names the resource rather
+ *   than one of its elements
+ */
+private fun ItemInstance.writableDefinitionFor(resource: ExtractedResource): ParsedDefinition? {
+  val definition = definitionFor(resource.canonical) ?: return null
+  resource.requireWritable(definition)
+  if (definition.elementPath.isEmpty() && !questionnaireItem.isGroup) {
+    throw InvalidExtractionInputException(
+      "Question '${questionnaireItem.linkId.value.orEmpty()}' has definition " +
+        "'${questionnaireItem.definition?.value}', which names a resource and not one of its " +
+        "elements."
+    )
+  }
+  return definition
+}
+
+/**
+ * For a repeating question with several answers whose [definition] ends in a single-value element
+ * below a list element, e.g. `Patient.identifier.value`: the path of that list element, which each
+ * answer gets its own copy of, with the item's values and child items, as if it were a repetition.
+ * Null otherwise.
+ */
+private fun ItemInstance.repeatedListParentPath(
+  definition: ParsedDefinition,
+  anchor: ElementAnchor,
+): List<String>? {
+  if (answerInstances.size <= 1) return null
+  val sampleAnswerValue =
+    responseItem.answer.firstNotNullOfOrNull { it.elementValue } ?: return null
+  return repeatedListElementParentPath(anchor, definition.elementPath, sampleAnswerValue)
+}
+
+/** Writes a question's answers into the element its [definition] names, from [anchor]. */
+private fun ItemInstance.writeAnswers(
+  definition: ParsedDefinition,
+  resource: ExtractedResource,
+  anchor: ElementAnchor,
+) {
+  if (questionnaireItem.isGroup) return
+  val answerValues = responseItem.answer.mapNotNull { it.elementValue }
+  if (answerValues.isNotEmpty()) {
+    writeValues(anchor, definition.elementPath, answerValues, answersOf = resource)
   }
 }

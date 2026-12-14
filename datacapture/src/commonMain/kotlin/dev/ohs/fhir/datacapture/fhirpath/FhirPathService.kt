@@ -100,10 +100,14 @@ internal object FhirPathService {
   /**
    * Evaluates the [expression] on the [resource] with optional [variables].
    *
+   * An expression that fails to evaluate, including one that uses a function the engine does not
+   * implement, is logged and returns an empty list, as if it had no result. Use [evaluateOrThrow]
+   * to tell the two apart.
+   *
    * @param expression The FHIRPath expression to evaluate.
    * @param resource The FHIR base value to evaluate the expression against.
    * @param variables Optional map of variables to use during evaluation.
-   * @return The list of evaluation results.
+   * @return The list of evaluation results; empty when evaluation fails.
    */
   fun evaluate(
     expression: String,

@@ -68,6 +68,8 @@ private fun <T> List<Extension>.parseExtensions(url: String, parse: (Extension) 
       try {
         parse(extension)
       } catch (exception: IllegalStateException) {
+        // The parsers fail only through `error` and `check`: kotlin-fhir's `as…()` value accessors
+        // are safe casts that return null.
         Logger.w("Skipping malformed $url extension: ${exception.message}", exception)
         null
       }

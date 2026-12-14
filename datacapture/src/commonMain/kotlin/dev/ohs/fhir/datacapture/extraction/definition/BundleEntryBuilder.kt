@@ -53,12 +53,13 @@ internal fun extractEntryOrNull(
   scopeItems: List<ItemInstance>,
   description: String,
 ): Bundle.Entry? {
+  val skipMessage = { "Skipping definition-based extraction for $description." }
   val fullUrl =
-    skipOnError(description) {
+    skipOnError(skipMessage) {
       definitionExtract.fullUrlExpression?.let(context::evaluateToString) ?: newUuidUrn()
     } ?: return null
   val entry =
-    skipOnError(description) {
+    skipOnError(skipMessage) {
       buildEntryJson(definitionExtract, context, scopeItems, fullUrl)?.let {
         json.decodeFromJsonElement(Bundle.Entry.serializer(), it)
       }
@@ -68,17 +69,6 @@ internal fun extractEntryOrNull(
   }
   return entry
 }
-
-/** Runs [block], or logs its exception and returns null; see [extractEntryOrNull]. */
-private inline fun <T> skipOnError(description: String, block: () -> T): T? =
-  try {
-    block()
-  } catch (exception: InvalidExtractionInputException) {
-    throw exception
-  } catch (exception: Exception) {
-    Logger.w("Skipping definition-based extraction for $description.", exception)
-    null
-  }
 
 /**
  * Builds the `Bundle.entry` JSON for [definitionExtract], or returns null when its request cannot
