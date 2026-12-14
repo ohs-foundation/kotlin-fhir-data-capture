@@ -52,7 +52,7 @@ import dev.ohs.fhir.datacapture.Questionnaire
 import dev.ohs.fhir.datacapture.QuestionnaireConfig
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewFactoryMatcher
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewFactoryMatchersProvider
-import dev.ohs.fhir.datacapture.views.factories.barcode.BarcodeItemViewFactoryMatcher
+import dev.ohs.fhir.datacapture.contrib.barcode.BarcodeItemViewFactoryMatcher
 import dev.ohs.fhir.datacapture.views.factories.locationwidget.LocationCaptureItemViewFactoryMatcher
 import dev.ohs.fhir.datacapture.views.factories.locationwidget.LocationCoordinateItemViewFactoryMatcher
 import kotlin_fhir_data_capture.catalog.generated.resources.Res

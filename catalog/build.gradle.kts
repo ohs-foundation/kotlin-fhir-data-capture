@@ -95,6 +95,7 @@ kotlin {
       }
       implementation(libs.ohs.fhir.path)
       implementation(libs.ohs.fhir.model)
+      implementation(project(":contrib:barcode"))
       implementation(project(":datacapture"))
     }
 
