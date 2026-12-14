@@ -20,6 +20,7 @@ import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.canonicalMatches
 import dev.ohs.fhir.datacapture.extraction.canonicalUrl
+import dev.ohs.fhir.datacapture.extraction.entryExpressions
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 
@@ -79,14 +80,7 @@ private fun parseDefinitionExtract(extension: Extension): DefinitionExtract {
   val definition =
     extension.extension.firstOrNull { it.url == "definition" }?.value?.asCanonical()?.value?.value
       ?: error("definitionExtract extension is missing its definition canonical")
-  return DefinitionExtract(
-    definition = definition,
-    fullUrlExpression = extension.extension.findStringValue("fullUrl"),
-    ifNoneMatchExpression = extension.extension.findStringValue("ifNoneMatch"),
-    ifModifiedSinceExpression = extension.extension.findStringValue("ifModifiedSince"),
-    ifMatchExpression = extension.extension.findStringValue("ifMatch"),
-    ifNoneExistExpression = extension.extension.findStringValue("ifNoneExist"),
-  )
+  return DefinitionExtract(definition = definition, entryExpressions = extension.entryExpressions())
 }
 
 private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValue {
@@ -105,9 +99,6 @@ private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtract
     fixedValue = extension.extension.firstOrNull { it.url == "fixed-value" }?.value,
   )
 }
-
-private fun List<Extension>.findStringValue(url: String): String? =
-  firstOrNull { it.url == url }?.value?.asString()?.value?.value
 
 /**
  * Parses [rawDefinition] only when its canonical matches [canonical]; returns null for any other

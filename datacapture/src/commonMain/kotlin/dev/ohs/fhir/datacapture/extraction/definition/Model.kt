@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extraction.EntryExpressions
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.canonicalMatches
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
@@ -26,16 +27,12 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
  * A parsed `definitionExtract` extension: on the Questionnaire or on an item, it extracts one
- * resource of the resource type or profile its [definition] canonical names. Its expressions give
- * the entry's `fullUrl` and conditional request headers.
+ * resource of the resource type or profile its [definition] canonical names. [entryExpressions]
+ * give the entry's `fullUrl` and conditional request headers.
  */
 internal data class DefinitionExtract(
   val definition: String,
-  val fullUrlExpression: String?,
-  val ifNoneMatchExpression: String?,
-  val ifModifiedSinceExpression: String?,
-  val ifMatchExpression: String?,
-  val ifNoneExistExpression: String?,
+  val entryExpressions: EntryExpressions,
 )
 
 /**

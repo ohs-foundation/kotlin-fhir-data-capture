@@ -48,23 +48,15 @@ internal class ExpressionContext(
   }
 
   /**
-   * Evaluates [expression]. An expression that fails to evaluate is logged and yields nothing.
+   * Evaluates [expression]. An expression that fails to evaluate is logged and yields nothing: SDC
+   * asks for extraction to continue "as if the query had returned no data".
    *
    * An expression that uses a per-answer `extractAllocateId` variable is evaluated once per answer,
    * with that answer's id, and the results are concatenated: `%id` yields every answer's id. The
    * FHIRPath engine (fhir-path 1.0.0-beta06) binds a list variable as a single item instead of a
    * collection, so the ids cannot be passed as one collection-valued variable.
    */
-  fun evaluate(expression: String): List<Any> = evaluateWith(FhirPathService::evaluate, expression)
-
-  /** Evaluates [expression] like [evaluate], but throws when it fails to evaluate. */
-  private fun evaluateOrThrow(expression: String): List<Any> =
-    evaluateWith(FhirPathService::evaluateOrThrow, expression)
-
-  private fun evaluateWith(
-    evaluator: (String, Any, Map<String, Any?>) -> List<Any>,
-    expression: String,
-  ): List<Any> {
+  fun evaluate(expression: String): List<Any> {
     val rewritten = expression.replaceResourceEnvironmentVariable()
     fun evaluate(allocateIds: Map<String, String>): List<Any> {
       val variables = buildMap {
@@ -75,7 +67,7 @@ internal class ExpressionContext(
         )
         putAll(allocateIds)
       }
-      return evaluator(rewritten, base, variables)
+      return FhirPathService.evaluate(rewritten, base, variables)
     }
     return if (answerIdMatchers.any { it(expression) }) {
       answerAllocateIds.flatMap { evaluate(allocateIds + it) }
@@ -83,32 +75,4 @@ internal class ExpressionContext(
       evaluate(allocateIds)
     }
   }
-
-  /**
-   * Evaluates [expression] to the singular string required by `Bundle.entry` metadata such as
-   * `fullUrl` and `ifNoneExist`. Null when it evaluates to nothing or to a blank string.
-   *
-   * Unlike [evaluate], an expression that fails to evaluate throws, so its entry is skipped:
-   * leaving out a failed `ifNoneExist` or `ifMatch` would turn a conditional request into an
-   * unconditional one, and replacing a failed `fullUrl` would break the references to it.
-   */
-  fun evaluateToString(expression: String): String? =
-    FhirPathService.toStringValue(
-        values = evaluateOrThrow(expression),
-        path = "definition extraction expression '$expression'",
-      )
-      ?.takeIf { it.isNotBlank() }
-
-  /**
-   * Evaluates [expression] to the `instant` required by `Bundle.entry.request.ifModifiedSince`.
-   * Null when it evaluates to nothing; fails like [evaluateToString], and when the result is not a
-   * timestamp with a time zone.
-   */
-  fun evaluateToInstant(expression: String): String? =
-    FhirPathService.toInstantValue(
-        values = evaluateOrThrow(expression),
-        path = "definition extraction expression '$expression'",
-      )
-      ?.value
-      ?.toString()
 }

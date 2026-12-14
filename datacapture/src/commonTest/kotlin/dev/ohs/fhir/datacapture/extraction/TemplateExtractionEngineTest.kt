@@ -942,6 +942,61 @@ class TemplateExtractionEngineTest {
   }
 
   @Test
+  fun leavesOutEntryPropertyWhoseExpressionFailsOrHasNoValue() {
+    // SDC: "If no value is evaluated, then the element is not extracted", and an expression error
+    // or an incompatible result is logged and processing continues with the next property.
+    val questionnaire =
+      questionnaire(
+        """
+        {
+          "resourceType": "Questionnaire",
+          "url": "http://example.org/Questionnaire/entry-properties",
+          "status": "active",
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-templateExtract",
+              "extension": [
+                { "url": "template", "valueReference": { "reference": "#patient-template" } },
+                { "url": "fullUrl", "valueString": "'urn:uuid:' + item.where(" },
+                { "url": "resourceId", "valueString": "item.where(linkId = 'none').answer.value" },
+                { "url": "ifNoneExist", "valueString": "'identifier=' + item.where(" },
+                { "url": "ifMatch", "valueString": "item.where(linkId = 'none').answer.value" },
+                { "url": "ifNoneMatch", "valueString": "%resource" },
+                { "url": "ifModifiedSince", "valueString": "'not an instant'" }
+              ]
+            }
+          ],
+          "contained": [
+            { "resourceType": "Patient", "id": "patient-template", "active": true }
+          ]
+        }
+        """
+      )
+    val questionnaireResponse =
+      questionnaireResponse(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "questionnaire": "http://example.org/Questionnaire/entry-properties",
+          "status": "completed"
+        }
+        """
+      )
+
+    val entry =
+      TemplateExtractionEngine.extract(questionnaire, questionnaireResponse).entry.single()
+
+    val request = entry.request
+    assertEquals("POST" to "Patient", request?.method?.value?.code to request?.url?.value)
+    assertEquals(null, request?.ifNoneExist)
+    assertEquals(null, request?.ifMatch)
+    assertEquals(null, request?.ifNoneMatch)
+    assertEquals(null, request?.ifModifiedSince)
+    // A fullUrl expression that fails is treated as having no value: a new urn:uuid is allocated.
+    assertTrue(entry.fullUrl?.value.orEmpty().startsWith("urn:uuid:"))
+  }
+
+  @Test
   fun requiresContainedTemplateReferenceBeforeExtraction() {
     val questionnaire =
       questionnaire(

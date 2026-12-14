@@ -23,16 +23,17 @@ import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.evaluateEntryString
+import dev.ohs.fhir.datacapture.extraction.evaluateFullUrl
 import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
+import dev.ohs.fhir.datacapture.extraction.toBundleEntry
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.Resource
-import dev.ohs.fhir.model.r4.String as FhirString
-import dev.ohs.fhir.model.r4.Uri
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -284,10 +285,9 @@ object TemplateExtractionEngine {
   ): JsonObject {
     val mutable = toMutableMap()
     val evaluatedId =
-      definition.resourceIdExpression
-        ?.let { evaluateExpression(it, scope) }
-        ?.let { values -> FhirPathService.toStringValue(values, "$path.resourceId") }
-        ?.takeIf { it.isNotBlank() }
+      evaluateEntryString(definition.resourceIdExpression, "$path.resourceId") {
+        evaluateExpression(it, scope)
+      }
 
     if (evaluatedId != null) {
       mutable["id"] = JsonPrimitive(evaluatedId)
@@ -306,61 +306,13 @@ object TemplateExtractionEngine {
     resourceType: String,
     extractedResource: Resource,
   ): Bundle.Entry {
-    val resourceId = extractedResource.id
-    val fullUrl =
-      definition.fullUrlExpression
-        ?.let { evaluateExpression(it, scope) }
-        ?.let { values -> FhirPathService.toStringValue(values, "$path.fullUrl") }
-        ?.takeIf { it.isNotBlank() } ?: newUuidUrn()
-
-    val requestUrl =
-      if (resourceId.isNullOrBlank()) {
-        resourceType
-      } else {
-        "$resourceType/$resourceId"
-      }
-
-    val requestBuilder =
-      Bundle.Entry.Request.Builder(
-        method =
-          Enumeration(
-            value =
-              if (resourceId.isNullOrBlank()) {
-                Bundle.HTTPVerb.Post
-              } else {
-                Bundle.HTTPVerb.Put
-              }
-          ),
-        url = Uri.Builder().apply { value = requestUrl },
-      )
-
-    definition.ifNoneMatchExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifNoneMatch") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifNoneMatch = FhirString.Builder().apply { value = it } }
-
-    definition.ifMatchExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifMatch") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifMatch = FhirString.Builder().apply { value = it } }
-
-    definition.ifNoneExistExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifNoneExist") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifNoneExist = FhirString.Builder().apply { value = it } }
-
-    definition.ifModifiedSinceExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toInstantValue(values, "$path.ifModifiedSince") }
-      ?.let { instant -> requestBuilder.ifModifiedSince = instant.toBuilder() }
-
-    return Bundle.Entry(
-      fullUrl = Uri(value = fullUrl),
+    val evaluate = { expression: String -> evaluateExpression(expression, scope) }
+    return definition.entryExpressions.toBundleEntry(
       resource = extractedResource,
-      request = requestBuilder.build(),
+      resourceType = resourceType,
+      fullUrl = definition.entryExpressions.evaluateFullUrl(evaluate, path),
+      evaluate = evaluate,
+      path = path,
     )
   }
 

@@ -101,8 +101,7 @@ internal object FhirPathService {
    * Evaluates the [expression] on the [resource] with optional [variables].
    *
    * An expression that fails to evaluate, including one that uses a function the engine does not
-   * implement, is logged and returns an empty list, as if it had no result. Use [evaluateOrThrow]
-   * to tell the two apart.
+   * implement, is logged and returns an empty list, as if it had no result.
    *
    * @param expression The FHIRPath expression to evaluate.
    * @param resource The FHIR base value to evaluate the expression against.
@@ -125,13 +124,12 @@ internal object FhirPathService {
       .getOrElse { emptyList() }
 
   /**
-   * Evaluates the [expression] like [evaluate], but fails when it cannot be evaluated, for callers
-   * that must tell a failed expression apart from one that returns nothing.
+   * Evaluates the [expression] like [evaluate], but fails when it cannot be evaluated.
    *
    * @throws DataExtractionException if the evaluation fails, including for a function the engine
    *   does not implement. Any other [Error] (e.g. StackOverflowError) is not caught.
    */
-  fun evaluateOrThrow(
+  private fun evaluateOrThrow(
     expression: String,
     resource: Any,
     variables: Map<String, Any?> = emptyMap(),
@@ -329,9 +327,11 @@ internal object FhirPathService {
   /**
    * Converts evaluated FHIRPath results into the singular string form used by request metadata.
    *
-   * Template directives such as `resourceId`, `fullUrl`, and conditional request headers are
-   * singular by contract. If evaluation returns multiple values, extraction keeps only the first so
-   * bundle assembly can continue deterministically.
+   * The `resourceId`, `fullUrl` and conditional request header expressions of `templateExtract` and
+   * `definitionExtract` are singular. If evaluation returns multiple values, only the first is
+   * kept.
+   *
+   * @throws DataExtractionException if the first value is not string-like
    */
   internal fun toStringValue(values: List<Any>, path: String): String? {
     if (values.isEmpty()) return null
@@ -380,6 +380,8 @@ internal object FhirPathService {
    *
    * The extractor requires a timezone-aware timestamp so the generated transaction bundle carries
    * an unambiguous HTTP date value.
+   *
+   * @throws DataExtractionException if the value is not such a timestamp
    */
   internal fun toInstantValue(values: List<Any>, path: String): Instant? {
     val value = toStringValue(values, path)?.takeIf { it.isNotBlank() } ?: return null
@@ -387,7 +389,7 @@ internal object FhirPathService {
       Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$")
     if (!instantRegex.matches(value)) {
       throw DataExtractionException(
-        "Expression for '$path' must resolve to an instant with timezone information. Found '$value'."
+        "Expression for '$path' must resolve to an instant with timezone information."
       )
     }
     return Instant(value = FhirDateTime.fromString(value))

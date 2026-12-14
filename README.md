@@ -338,6 +338,10 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
   extracted resource or `Bundle` entry cannot be built from the processed template.
 - A template FHIRPath expression that fails to evaluate does not throw. The failure is logged and
   the expression is treated as returning no results.
+- A `templateExtract` `fullUrl`, `resourceId`, `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, or
+  `ifNoneExist` expression that returns no results, fails to evaluate, or returns a value of the
+  wrong type does not throw. The failure is logged, the property is omitted (a `urn:uuid:` is
+  generated for `fullUrl`), and the resource is still extracted.
 
 See the [SDC template-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)
 for the full model, including cross-resource references via `sdc-questionnaire-extractAllocateId`.
@@ -388,8 +392,10 @@ for the full model, including cross-resource references via `sdc-questionnaire-e
 
 **No-result behavior**: when a `definitionExtractValue` expression returns no results, nothing is
 written. When a `fullUrl` expression returns no results, a `urn:uuid:` is generated. When an
-`ifModifiedSince` expression returns no results, the header is omitted. Otherwise it must return
-a timestamp with a time zone.
+`ifNoneMatch`, `ifModifiedSince`, `ifMatch`, or `ifNoneExist` expression returns no results, that
+header is omitted and the resource is still extracted, as the SDC
+[`definitionExtract`](https://hl7.org/fhir/uv/sdc/STU4/StructureDefinition-sdc-questionnaire-definitionExtract.html)
+extension requires. An `ifModifiedSince` result must be a timestamp with a time zone.
 
 ##### Usage
 
@@ -427,9 +433,10 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
   scope share a canonical.
 - A `definitionExtractValue` expression that fails to evaluate does not throw. The failure is logged
   and the expression is treated as returning no results.
-- A `definitionExtract` expression that fails to evaluate, or an `ifNoneMatch`, `ifMatch`, or
-  `ifNoneExist` expression that returns no results, does not throw. The failure is logged and the
-  resource is omitted, so that a conditional request is not sent without its condition.
+- A `definitionExtract` expression that fails to evaluate, or that returns a value of the wrong
+  type, does not throw. The failure is logged and the expression is treated as returning no
+  results: the header is omitted, or a `urn:uuid:` is generated for `fullUrl`. The resource is
+  still extracted.
 - An item or `definitionExtractValue` that cannot be written, for example because its `definition`
   names an element that does not exist, does not throw. The failure is logged and the item, with
   the items below it, or the value is omitted.

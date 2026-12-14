@@ -336,7 +336,9 @@ class DefinitionExtractionBundleEntryTest {
   }
 
   @Test
-  fun skipsEntryWhoseConditionalRequestExpressionFailsOrIsEmpty() {
+  fun leavesOutEntryPropertyWhoseExpressionFailsOrHasNoValue() {
+    // SDC: "If no value is evaluated, then the element is not extracted", and an expression error
+    // is logged and processing continues with the next property. The entries are still extracted.
     val bundle =
       extract(
         questionnaireJson(
@@ -344,27 +346,49 @@ class DefinitionExtractionBundleEntryTest {
           ${group(
             "broken",
             familyQuestion("broken-family"),
-            extensions = definitionExtract(CORE_PATIENT, "ifNoneExist" to "'family=' + item.where("),
+            extensions =
+            definitionExtract(
+              CORE_PATIENT,
+              "fullUrl" to "'urn:uuid:' + item.where(",
+              "ifNoneExist" to "'family=' + item.where(",
+              "ifModifiedSince" to "'not an instant'",
+            ),
           )},
           ${group(
             "empty",
             familyQuestion("empty-family"),
             extensions =
-            definitionExtract(CORE_PATIENT, "ifNoneExist" to "item.where(linkId = 'nid').answer.value"),
-          )},
-          ${patientGroup()}
+            definitionExtract(
+              CORE_PATIENT,
+              "ifNoneExist" to "item.where(linkId = 'nid').answer.value",
+              "ifMatch" to "item.where(linkId = 'nid').answer.value",
+              "ifNoneMatch" to "item.where(linkId = 'nid').answer.value",
+              "ifModifiedSince" to "item.where(linkId = 'nid').answer.value",
+            ),
+          )}
           """
         ),
         responseJson(
           """
           ${responseGroup("broken", answered("broken-family", string("Broken")))},
-          ${responseGroup("empty", answered("empty-family", string("Empty")))},
-          ${responseGroup("patient", answered("family", string("Doe")))}
+          ${responseGroup("empty", answered("empty-family", string("Empty")))}
           """
         ),
       )
 
-    // Leaving out the `ifNoneExist` would make the conditional create unconditional.
-    assertEquals(listOf(listOf("Doe")), bundle.resources<Patient>().map { it.name.families })
+    assertEquals(
+      listOf(listOf("Broken"), listOf("Empty")),
+      bundle.resources<Patient>().map { it.name.families },
+    )
+    bundle.entry.forEach { entry ->
+      val request = entry.request
+      assertEquals("POST" to "Patient", request?.method?.value?.code to request?.url?.value)
+      assertEquals(null, request?.ifNoneExist)
+      assertEquals(null, request?.ifMatch)
+      assertEquals(null, request?.ifNoneMatch)
+      assertEquals(null, request?.ifModifiedSince)
+    }
+    // A fullUrl expression that fails is treated as having no value: a new urn:uuid is allocated.
+    assertUrnUuid(bundle.entry.first().fullUrlValue)
   }
 }

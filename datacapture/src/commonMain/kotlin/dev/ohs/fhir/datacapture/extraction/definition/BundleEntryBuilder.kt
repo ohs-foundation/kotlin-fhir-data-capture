@@ -15,17 +15,15 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
-import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
-import dev.ohs.fhir.datacapture.extraction.newUuidUrn
+import dev.ohs.fhir.datacapture.extraction.evaluateFullUrl
+import dev.ohs.fhir.datacapture.extraction.toBundleEntry
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
+import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 
 private val json = Json {
   explicitNulls = false
@@ -33,19 +31,18 @@ private val json = Json {
 }
 
 /**
- * Extracts the `Bundle.entry` for one `definitionExtract` extension, or returns null when the entry
- * cannot be built.
+ * Extracts the `Bundle.entry` for one `definitionExtract` extension, or returns null when its
+ * resource cannot be built.
  *
  * [context] is where the extension is declared: the Questionnaire, or one instance of an item.
  * [scopeItems] are the items the resource is built from: the top-level items for a
  * Questionnaire-level extension, the item itself for an item-level one. [description] names the
  * extension in log messages.
  *
- * SDC asks for extraction errors to be logged and for processing to continue, so an entry that
- * cannot be built is logged and left out: an expression fails, a conditional request header has no
- * value, or the resource is not valid. Its `fullUrl` is recorded, see
- * [requireNoReferenceToDroppedEntries]. An [InvalidExtractionInputException] still fails the whole
- * extraction, and an [Error] is not caught.
+ * The entry's `fullUrl` and request follow SDC, see [evaluateFullUrl] and [toBundleEntry]: an
+ * expression that fails or has no result only leaves out its property. A resource that cannot be
+ * built, e.g. one that is not valid, is logged and left out, see [skipOnError], and its `fullUrl`
+ * is recorded, see [requireNoReferenceToDroppedEntries].
  */
 internal fun extractEntryOrNull(
   definitionExtract: DefinitionExtract,
@@ -53,16 +50,18 @@ internal fun extractEntryOrNull(
   scopeItems: List<ItemInstance>,
   description: String,
 ): Bundle.Entry? {
-  val skipMessage = { "Skipping definition-based extraction for $description." }
-  val fullUrl =
-    skipOnError(skipMessage) {
-      definitionExtract.fullUrlExpression?.let(context::evaluateToString) ?: newUuidUrn()
-    } ?: return null
+  val expressions = definitionExtract.entryExpressions
+  val fullUrl = expressions.evaluateFullUrl(context::evaluate, description)
   val entry =
-    skipOnError(skipMessage) {
-      buildEntryJson(definitionExtract, context, scopeItems, fullUrl)?.let {
-        json.decodeFromJsonElement(Bundle.Entry.serializer(), it)
-      }
+    skipOnError({ "Skipping definition-based extraction for $description." }) {
+      val (resourceType, resourceJson) = buildResourceJson(definitionExtract, context, scopeItems)
+      expressions.toBundleEntry(
+        resource = FhirPathService.jsonToResource(resourceJson, description),
+        resourceType = resourceType,
+        fullUrl = fullUrl,
+        evaluate = context::evaluate,
+        path = description,
+      )
     }
   if (entry == null) {
     context.extraction.droppedFullUrls += fullUrl
@@ -71,8 +70,7 @@ internal fun extractEntryOrNull(
 }
 
 /**
- * Builds the `Bundle.entry` JSON for [definitionExtract], or returns null when its request cannot
- * be built, see [buildRequestJson].
+ * Builds the resource for [definitionExtract], as its resource type and its JSON.
  *
  * The resource starts empty, with the type its `definition` canonical names. Then:
  * 1. for a Questionnaire-level extension, the Questionnaire's own `definitionExtractValue`
@@ -86,12 +84,11 @@ internal fun extractEntryOrNull(
  * @throws Exception when the resource cannot be built. [extractEntryOrNull] logs it and skips the
  *   entry.
  */
-private fun buildEntryJson(
+private fun buildResourceJson(
   definitionExtract: DefinitionExtract,
   context: ExpressionContext,
   scopeItems: List<ItemInstance>,
-  fullUrl: String,
-): JsonObject? {
+): Pair<String, JsonObject> {
   val extraction = context.extraction
   val isQuestionnaireLevel = context.questionnaireItem == null
   val questionnaireExtractValues =
@@ -136,59 +133,7 @@ private fun buildEntryJson(
   }
 
   addProfileUnlessCoreResource(resourceNode, definitionExtract.definition, resourceType)
-
-  val resourceId = resourceNode.valuesOf(resourceNode.field("id")).singleOrNull()?.asString()
-  val request =
-    buildRequestJson(definitionExtract, context, resourceType, resourceId) ?: return null
-  return buildJsonObject {
-    put("fullUrl", JsonPrimitive(fullUrl))
-    put("resource", resourceNode.toJsonObject(resourceType))
-    put("request", request)
-  }
-}
-
-/**
- * Builds `Bundle.entry.request`: `PUT Type/id` when the resource has an id, `POST Type` otherwise,
- * plus the conditional headers, from their expressions.
- *
- * Returns null, and logs why, when an `ifNoneMatch`, `ifMatch` or `ifNoneExist` expression has no
- * result: leaving the header out would turn a conditional request into an unconditional one, e.g.
- * an `ifNoneExist` built from an unanswered item would create a duplicate on every submit.
- */
-private fun buildRequestJson(
-  definitionExtract: DefinitionExtract,
-  context: ExpressionContext,
-  resourceType: String,
-  resourceId: String?,
-): JsonObject? {
-  val conditions =
-    listOf(
-        "ifNoneMatch" to definitionExtract.ifNoneMatchExpression,
-        "ifMatch" to definitionExtract.ifMatchExpression,
-        "ifNoneExist" to definitionExtract.ifNoneExistExpression,
-      )
-      .mapNotNull { (key, expression) ->
-        if (expression == null) return@mapNotNull null
-        val condition = context.evaluateToString(expression)
-        if (condition == null) {
-          Logger.w(
-            "Skipping the entry for definition '${definitionExtract.definition}': its $key " +
-              "expression '$expression' has no result, so the request cannot be conditional."
-          )
-          return null
-        }
-        key to condition
-      }
-  // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing", so no result only leaves
-  // the header out. Unlike the headers above, that cannot create a duplicate. A failed evaluation
-  // still throws.
-  val ifModifiedSince = definitionExtract.ifModifiedSinceExpression?.let(context::evaluateToInstant)
-  return buildJsonObject {
-    put("method", JsonPrimitive(if (resourceId == null) "POST" else "PUT"))
-    put("url", JsonPrimitive(if (resourceId == null) resourceType else "$resourceType/$resourceId"))
-    conditions.forEach { (key, condition) -> put(key, JsonPrimitive(condition)) }
-    ifModifiedSince?.let { put("ifModifiedSince", JsonPrimitive(it)) }
-  }
+  return resourceType to resourceNode.toJsonObject(resourceType)
 }
 
 /**
@@ -212,6 +157,3 @@ internal fun requireNoReferenceToDroppedEntries(
     )
   }
 }
-
-private fun JsonElement.asString(): String? =
-  (this as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
