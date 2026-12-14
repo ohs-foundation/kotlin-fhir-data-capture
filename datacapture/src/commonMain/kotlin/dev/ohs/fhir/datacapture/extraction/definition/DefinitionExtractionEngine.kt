@@ -60,8 +60,8 @@ object DefinitionExtractionEngine {
    *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
    *   element, or a QuestionnaireResponse for another Questionnaire (by canonical URL and version,
    *   or by `Questionnaire/{id}`), or if a resource that could not be built is referred to by
-   *   another extracted resource. Other extraction errors are logged and skip only the affected
-   *   resource, item or value.
+   *   another extracted resource. Other extraction errors are logged and leave out only the
+   *   affected resource, item, value or `Bundle.entry` property.
    */
   fun extract(
     questionnaire: Questionnaire,
@@ -115,7 +115,7 @@ object DefinitionExtractionEngine {
 
     return ExtractionOutcome(
       bundle = Bundle(type = Enumeration(value = Bundle.BundleType.Transaction), entry = entries),
-      omittedConditions = extraction.omittedConditions,
+      omittedConditions = extraction.omittedConditions.toList(),
     )
   }
 }

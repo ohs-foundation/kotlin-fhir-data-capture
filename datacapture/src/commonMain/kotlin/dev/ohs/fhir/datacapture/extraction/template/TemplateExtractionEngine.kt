@@ -150,7 +150,7 @@ object TemplateExtractionEngine {
             type = questionnaire.extractedBundleType(),
             entry = rootBundleEntries + entries + traversedEntries,
           ),
-        omittedConditions = omittedConditions,
+        omittedConditions = omittedConditions.toList(),
       )
     } catch (exception: DataExtractionException) {
       throw exception

@@ -37,8 +37,8 @@ internal data class ItemOccurrence(
  *
  * Each group response item (a repetition of a repeating group) is one occurrence with its child
  * items. A repeating question gives one occurrence per answer, a copy of its response item that
- * holds only that answer, so item-level templates "extract once per answer". Another question is
- * one occurrence, whose child items are those nested under its answers.
+ * holds only that answer, as SDC extracts an item-level resource once per answer. Another question
+ * is one occurrence, whose child items are those nested under its answers.
  */
 internal fun Questionnaire.Item.toOccurrences(
   matchingResponseItems: List<QuestionnaireResponse.Item>
