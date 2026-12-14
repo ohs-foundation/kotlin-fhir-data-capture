@@ -13,9 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package dev.ohs.fhir.datacapture.extraction
+package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.datacapture.extraction.definition.DefinitionExtractionEngine
+import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.HumanName
 import dev.ohs.fhir.model.r4.Questionnaire

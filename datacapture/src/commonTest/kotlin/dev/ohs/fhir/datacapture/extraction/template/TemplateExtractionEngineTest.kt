@@ -13,11 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package dev.ohs.fhir.datacapture.extraction
+package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extraction.template.TemplateEvaluationScope
-import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractionEngine
-import dev.ohs.fhir.datacapture.extraction.template.TemplateTreeProcessor
+import dev.ohs.fhir.datacapture.extraction.DataExtractionException
+import dev.ohs.fhir.datacapture.extraction.OmittedCondition
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package dev.ohs.fhir.datacapture.extraction
+package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.model.r4.Patient
 import kotlin.test.Test
@@ -21,8 +21,8 @@ import kotlin.test.assertEquals
 
 /**
  * The parent/child rows of the SDC definition-based extraction mapping table
- * (https://build.fhir.org/ig/HL7/sdc/en/extraction.html#definition-extract), and the same rules
- * applied across more than one list level.
+ * (https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract), and the same rules applied
+ * across more than one list level.
  */
 class DefinitionExtractionMappingTableTest {
   @Test
