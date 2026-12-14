@@ -86,9 +86,6 @@ private fun fhirTypeName(value: Any): String =
  * - a Quantity into a decimal keeps its value;
  * - a number or boolean into a string element becomes its text.
  *
- * A complex element's descriptor is named after its FHIR type (e.g. `CodeableConcept`); a
- * primitive's is not, so primitive targets are told apart only where needed (`FhirDecimal`).
- *
  * @throws IllegalArgumentException if [value] cannot be written into such an element
  */
 internal fun encodeForElement(value: Any, descriptor: SerialDescriptor): JsonElement {
@@ -124,6 +121,7 @@ internal fun encodeForElement(value: Any, descriptor: SerialDescriptor): JsonEle
   if (descriptor.kind !is PrimitiveKind || encoded !is JsonObject) {
     return encoded
   }
+  // A primitive's descriptor is not named after its FHIR type; a decimal's is `FhirDecimal`.
   val keptField =
     when (value) {
       is Coding -> "code"

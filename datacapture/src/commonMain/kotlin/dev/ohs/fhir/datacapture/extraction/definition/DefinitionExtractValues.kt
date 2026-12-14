@@ -19,10 +19,9 @@ import dev.ohs.fhir.datacapture.extensions.elementValue
 
 /**
  * Writes the `definitionExtractValue` extensions in [extractValues] that are for [resource]'s
- * canonical into [resource]. Each writes its fixed value, or the result of its FHIRPath expression
+ * canonical into [resource]: each its fixed value, or the result of its FHIRPath expression
  * evaluated in [context], into the element its `definition` names. An extension whose value cannot
- * be written, e.g. a value of a type the element does not take, is logged and skipped, see
- * [skipOnError]; the rest of the resource is still extracted.
+ * be written is skipped, see [skipOnError].
  *
  * Each value is written from the nearest element that contains its path: [directAnchor] (the
  * element of the item that declares the extensions), else [parentAnchor] or an element above it.

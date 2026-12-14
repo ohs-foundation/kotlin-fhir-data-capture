@@ -27,8 +27,6 @@ import dev.ohs.fhir.model.r4.Questionnaire
 
 /**
  * Writes [values] into the element at [elementPath], creating the elements between [anchor] and it.
- * The elements in between need no item of their own: SDC lets an item write into an element whose
- * parent no item names.
  *
  * [answersOf] is set when [values] are an item's answers: several answers for a single-value
  * element then fail the extraction, also when they come from several items, see
@@ -63,9 +61,9 @@ internal fun writeValues(
 }
 
 /**
- * Returns the path of the last list element on [elementPath] below [anchor], e.g. `[identifier]`
- * for `Patient.identifier.value`, when [elementPath] ends in a single-value element; null
- * otherwise.
+ * Returns the path of the element that holds the last list element on [elementPath] below [anchor],
+ * e.g. `[contact]` for `Patient.contact.telecom.value` and `[]` (the resource) for
+ * `Patient.identifier.value`, when [elementPath] ends in a single-value element; null otherwise.
  *
  * SDC repeats that list element for each answer of a repeating item, rather than putting several
  * answers into one single-value element. [sample] is one of the answers, to pick the variant of a
@@ -115,6 +113,8 @@ private fun singleValue(
  * a list element creates its own element (e.g. `Patient.identifier.value` creates an Identifier).
  * Values share one only through a common anchor: a group mapped to that element, or the same item.
  * A single-value element on the way is reused.
+ *
+ * @throws IllegalArgumentException if [anchorPath] is not [parentAnchor]'s path or below it
  */
 internal fun extendAnchor(parentAnchor: ElementAnchor, anchorPath: List<String>): ElementAnchor {
   require(anchorPath.startsWithPath(parentAnchor.path)) {

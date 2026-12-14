@@ -68,12 +68,10 @@ internal fun EntryExpressions.evaluateFullUrl(
  * SDC defines: `PUT [resourceType]/[id]` when the resource has an id, `POST [resourceType]`
  * otherwise, and each conditional header that its expression gives a value for.
  *
- * SDC: "If no value is evaluated, then the element is not extracted", so a header whose expression
- * has no result is left out, and the entry is still extracted. An expression that fails, or whose
- * result is not of the header's type, is logged and treated the same way: "the extraction engine
- * SHALL log the error and continue processing the next property". Each `ifMatch`, `ifNoneMatch` and
- * `ifNoneExist` header left out that way is passed to [onOmittedCondition], see
- * [ExtractionOutcome].
+ * A header whose expression has no value, fails, or has a result of the wrong type is left out and
+ * logged, and the entry is still extracted. SDC: "If no value is evaluated, then the element is not
+ * extracted". Left-out `ifMatch`, `ifNoneMatch` and `ifNoneExist` headers go to
+ * [onOmittedCondition], see [ExtractionOutcome].
  */
 internal fun EntryExpressions.toBundleEntry(
   resource: Resource,

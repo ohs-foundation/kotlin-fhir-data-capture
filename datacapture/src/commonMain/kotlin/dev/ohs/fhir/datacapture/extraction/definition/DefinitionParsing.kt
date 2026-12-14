@@ -36,10 +36,9 @@ internal val Questionnaire.Item.definitionExtracts: List<DefinitionExtract>
  * Parses the `definitionExtract` extensions of one item or of the Questionnaire. [location] names
  * them in error messages.
  *
- * @throws InvalidExtractionInputException if two are for the same canonical. SDC says the
- *   definition SHALL be unique in the scope it is introduced in; two on one item have no sensible
- *   result. A nested item may still extract the same canonical: its resource is separate and well
- *   defined, so this is more lenient than the spec.
+ * @throws InvalidExtractionInputException if two are for the same canonical: SDC requires it to be
+ *   unique in its scope. Unlike SDC, an item below may still extract the same canonical, as a
+ *   separate resource.
  */
 private fun List<Extension>.parseDefinitionExtracts(location: String): List<DefinitionExtract> {
   val definitionExtracts =
@@ -59,9 +58,8 @@ internal val List<Extension>.definitionExtractValues: List<DefinitionExtractValu
   get() = parseExtensions(EXTENSION_DEFINITION_EXTRACT_VALUE_URL, ::parseDefinitionExtractValue)
 
 /**
- * Parses the extensions with [url] using [parse]. A malformed extension is logged and skipped, so a
- * malformed `definitionExtract` skips only its scope and a malformed `definitionExtractValue` only
- * that value. SDC asks extraction errors to be logged and processing to continue.
+ * Parses the extensions with [url] using [parse]. A malformed extension is logged and skipped, like
+ * other extraction errors, see [skipOnError].
  */
 private fun <T> List<Extension>.parseExtensions(url: String, parse: (Extension) -> T): List<T> =
   filter { it.url == url }
@@ -71,7 +69,7 @@ private fun <T> List<Extension>.parseExtensions(url: String, parse: (Extension) 
       } catch (exception: IllegalStateException) {
         // The parsers fail only through `error` and `check`: kotlin-fhir's `as…()` value accessors
         // are safe casts that return null.
-        Logger.w("Skipping malformed $url extension: ${exception.message}", exception)
+        Logger.w("Skipping malformed '$url' extension: ${exception.message}", exception)
         null
       }
     }
@@ -143,10 +141,8 @@ internal fun parseDefinition(rawDefinition: String): ParsedDefinition {
  * Maps one segment of a StructureDefinition element id to the JSON field name it is written to.
  * - A type slice on a choice element selects that type: `value[x]:valueQuantity` and
  *   `value[x]:quantity` both become `valueQuantity`.
- * - Any other slice name is dropped: `identifier:mrn` becomes `identifier`. Slice constraints such
- *   as fixed values come from the profile, which this extractor does not read. Extension slices
- *   (`extension:birthPlace`) are therefore unsupported: the extension url is not known, so their
- *   items and values are skipped, see [ParsedDefinition.extensionSlice].
+ * - Any other slice name is dropped: `identifier:mrn` becomes `identifier`. Extension slices are
+ *   not supported, see [ParsedDefinition.extensionSlice].
  * - A bare choice element loses its `[x]`: `value[x]` becomes `value`, and the concrete type is
  *   picked later from the value being written.
  */

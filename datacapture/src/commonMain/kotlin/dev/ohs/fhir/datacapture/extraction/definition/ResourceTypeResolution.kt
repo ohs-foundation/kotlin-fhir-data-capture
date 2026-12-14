@@ -33,6 +33,8 @@ private const val CORE_STRUCTURE_DEFINITION_BASE = "http://hl7.org/fhir/Structur
  *
  * @throws IllegalStateException if those definitions name several resource types, or none of the
  *   three gives one
+ * @throws IllegalArgumentException if [resolveProfileResourceType] returns a resource type that is
+ *   not supported
  */
 internal fun resolveResourceType(
   definitionCanonical: String,

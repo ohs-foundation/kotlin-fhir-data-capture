@@ -130,9 +130,8 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : FhirNode {
   }
 
   /**
-   * Writes [values] into [field]: appended for a list, replacing the value of a single field, which
-   * takes exactly one value. A complex value stays an element, so later children merge into it, and
-   * is merged into the element already there, if any.
+   * Writes [values] into [field]: appended for a list, else replacing its value. A complex value is
+   * merged into the element already there.
    *
    * @throws IllegalArgumentException if a value cannot be written into [field]
    */

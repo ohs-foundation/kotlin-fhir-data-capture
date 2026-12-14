@@ -105,8 +105,8 @@ internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = bu
  * Evaluates a template FHIRPath [expression] in this scope.
  *
  * The expression is evaluated against [fhirPathEvaluationContext], which is also what `%context`
- * resolves to. The FHIRPath engine binds `%resource` to the evaluation root, so it is rewritten to
- * a variable holding the QuestionnaireResponse.
+ * resolves to; `%resource` is the whole QuestionnaireResponse, see
+ * [replaceResourceEnvironmentVariable].
  */
 internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<Any> =
   FhirPathService.evaluate(

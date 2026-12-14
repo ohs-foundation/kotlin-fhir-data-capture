@@ -32,13 +32,10 @@ internal const val EXTENSION_DEFINITION_EXTRACT_VALUE_URL: String =
   "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue"
 
 /**
- * Extracts FHIR resources from a [QuestionnaireResponse] with SDC definition-based extraction.
- *
- * Each `definitionExtract` extension, on the Questionnaire or on an item, extracts one resource of
- * the resource type or profile its `definition` canonical names: one per instance of the item that
- * has answers for it. Items whose `definition` is `<canonical>#<element id>` write their answers
- * into that element, and `definitionExtractValue` extensions write fixed or calculated values. The
- * resources are returned as the entries of a transaction `Bundle`.
+ * Extracts FHIR resources from a [QuestionnaireResponse] with SDC definition-based extraction: one
+ * resource per `definitionExtract` (per item instance with answers), with answers written into the
+ * elements their `item.definition` names and `definitionExtractValue`s written as fixed or
+ * calculated values.
  *
  * Reference: https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract
  */
@@ -49,19 +46,14 @@ object DefinitionExtractionEngine {
       questionnaire.item.any { it.hasDefinitionExtractRecursively() }
 
   /**
-   * Extracts resources from [questionnaireResponse] using SDC definition-based rules.
+   * Extracts resources from [questionnaireResponse] as a transaction `Bundle`. For a profile
+   * canonical, the resource type is read from the element ids that write into it, else from
+   * [resolveProfileResourceType].
    *
-   * A `definitionExtract` canonical may name a profile rather than a core resource type. The
-   * resource type is then read from the element ids of the definitions that write into it, e.g.
-   * `Observation` for `<profile>#Observation.value[x]`. When there are none, pass
-   * [resolveProfileResourceType] to map the profile canonical to its resource type.
-   *
-   * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the Questionnaire or
-   *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
-   *   element, or a QuestionnaireResponse for another Questionnaire (by canonical URL and version,
-   *   or by `Questionnaire/{id}`), or if a resource that could not be built is referred to by
-   *   another extracted resource. Other extraction errors are logged and leave out only the
-   *   affected resource, item, value or `Bundle.entry` property.
+   * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the input is invalid for
+   *   extraction, e.g. several answers for a single-value element or a response for another
+   *   Questionnaire, or an extracted resource refers to one that could not be built. Other errors
+   *   are logged and leave out only the affected part.
    */
   fun extract(
     questionnaire: Questionnaire,
@@ -71,9 +63,7 @@ object DefinitionExtractionEngine {
     extractWithOutcome(questionnaire, questionnaireResponse, resolveProfileResourceType).bundle
 
   /**
-   * Extracts resources like [extract], and also returns the conditional request headers that were
-   * left out of the entries because their expressions have no value or fail to evaluate. Check them
-   * before submitting the Bundle when an unconditional request is not acceptable, see
+   * Like [extract], and also returns the conditional request headers that were left out, see
    * [ExtractionOutcome].
    *
    * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException like [extract]

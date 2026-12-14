@@ -23,15 +23,9 @@ import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
- * Matches [questionnaireItems] with [responseItems] by `linkId`, recursively, into the item
- * instances that extraction walks. SDC walks the Questionnaire's structure and reads the answers
- * from the QuestionnaireResponse.
- *
- * Each occurrence of an item (see [toOccurrences]) becomes its own instance: one per repetition of
- * a repeating group, and one per answer of a repeating question. Each instance then extracts its
- * own resources, writes into its own list element, and allocates its own `extractAllocateId` ids. A
- * repeating question also gets one instance per response item that holds its per-answer instances,
- * see [ItemInstance.answerInstances].
+ * Matches [questionnaireItems] with [responseItems] by `linkId`, recursively, into one
+ * [ItemInstance] per occurrence of each item (see [toOccurrences]). A repeating question also gets
+ * one instance per response item that holds its per-answer instances.
  */
 internal fun alignQuestionnaireItemsWithResponseItems(
   questionnaireItems: List<Questionnaire.Item>,

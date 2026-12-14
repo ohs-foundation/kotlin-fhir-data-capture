@@ -90,7 +90,8 @@ internal class ItemInstance(
   /**
    * `extractAllocateId` variables declared on [questionnaireItem], allocated once for this instance
    * (repetition or answer) so the entry `fullUrl` and every expression evaluated within the
-   * instance resolve to the same id.
+   * instance resolve to the same id. Empty for a repeating question, whose [answerInstances] hold
+   * them.
    */
   val allocateIds: Map<String, String>,
 ) {
@@ -117,9 +118,8 @@ internal class ItemInstance(
   }
 
   /**
-   * The item's `definition` parsed, when it is for [canonical]; null otherwise. `item.definition`
-   * may link to any definition, e.g. a DataElement, so a definition for another canonical is not
-   * parsed.
+   * The item's `definition` parsed, when it is for [canonical]; null otherwise, see
+   * [parseDefinitionMatching].
    */
   fun definitionFor(canonical: String): ParsedDefinition? =
     questionnaireItem.definition?.value?.let { parseDefinitionMatching(it, canonical) }
@@ -136,12 +136,9 @@ internal class ItemInstance(
     get() = responseItem.answer.any { it.value != null }
 
   /**
-   * True when this item has an answer for the resource a `definitionExtract` for [canonical] on it
-   * would create. SDC extracts an item-level resource only "if there are answers to that item".
-   * Answers below a descendant that extracts a resource of its own belong to that resource, so they
-   * count only when an item there writes into [canonical], by its `definition` or a
-   * `definitionExtractValue`. Otherwise a group whose only answers are for a nested resource would
-   * extract a resource without any answer.
+   * True when this item has answers for a resource for [canonical], which SDC requires to extract
+   * an item-level resource. Answers below an item that extracts its own resource count only when an
+   * item there writes into [canonical], and never below an item that extracts [canonical] itself.
    */
   fun hasAnswersForResource(canonical: String): Boolean =
     hasAnswersForResource(canonical, insideNestedResource = false)
@@ -218,9 +215,8 @@ internal class ExtractedResource(
    * Checks that the element [definition] names can be written into this resource.
    *
    * @throws IllegalArgumentException if its element id names another resource type, e.g.
-   *   `Person.name.family` in a definition for the Patient canonical, or goes through an extension
-   *   slice, whose url is defined by a profile this extractor does not read. Its item or value is
-   *   then skipped.
+   *   `Person.name.family` for the Patient canonical, or goes through an extension slice. Its item
+   *   or value is then skipped.
    */
   fun requireWritable(definition: ParsedDefinition) {
     require(definition.resourceType == resourceType) {
@@ -234,11 +230,10 @@ internal class ExtractedResource(
 
   /**
    * Records that the group instance [group] is written into the element at [anchor], which its
-   * `definition` names, and fails if another repetition of the same group already is.
+   * `definition` names.
    *
-   * @throws InvalidExtractionInputException if another repetition of the same group already is. The
-   *   repetitions share the element only when it holds a single value, so each would overwrite the
-   *   other; SDC treats several values for a single-value element as an error.
+   * @throws InvalidExtractionInputException if another repetition of the same group already is: the
+   *   element holds a single value, so they would be several values for it.
    */
   fun recordGroupElement(anchor: ElementAnchor, group: ItemInstance) {
     val linkId = group.questionnaireItem.linkId.value.orEmpty()
@@ -257,10 +252,8 @@ internal class ExtractedResource(
    * For a choice element, [fieldName] is the variant to write (`valueQuantity`) and [choiceName]
    * the element's name (`value`). [elementPath] names the element in the error message.
    *
-   * @throws InvalidExtractionInputException if answers were already written into the field by
-   *   another item, or by another response item of the same item. For a choice element, an answer
-   *   written into any of its variants counts. Together they are several answers for a single-value
-   *   element.
+   * @throws InvalidExtractionInputException if another item, or another response item of the same
+   *   item, already wrote into the field, or into another variant of the same choice element.
    */
   fun requireUnansweredSingleValueField(
     element: FhirElementNode,

@@ -22,10 +22,8 @@ import dev.ohs.fhir.model.r4.Bundle
  * were left out of its entries.
  *
  * SDC leaves out an `ifMatch`, `ifNoneMatch` or `ifNoneExist` header whose expression has no value
- * or fails to evaluate, and still extracts the entry. Its request is then unconditional: a create
- * without `ifNoneExist` can duplicate a resource, and an update without `ifMatch` can overwrite a
- * change made since the version it was meant for. Check [omittedConditions] before submitting
- * [bundle] when that matters.
+ * or fails, and still extracts the entry. Such a request is unconditional: a create can duplicate a
+ * resource, an update can overwrite a newer version. Check [omittedConditions] before submitting.
  */
 data class ExtractionOutcome(val bundle: Bundle, val omittedConditions: List<OmittedCondition>)
 

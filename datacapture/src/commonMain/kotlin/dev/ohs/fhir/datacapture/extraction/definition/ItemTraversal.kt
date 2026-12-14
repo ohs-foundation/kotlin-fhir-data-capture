@@ -70,16 +70,10 @@ private fun extractEntriesDeclaredOn(
 }
 
 /**
- * Writes [item] and the items below it into [resource], starting from [parentAnchor].
- *
- * When the item's `definition` is for the resource's canonical, its answers are written into the
- * element it names. A group's element becomes the anchor of the items below it, so that their
- * answers go into the same element, e.g. one `Patient.contact` per repetition of a contact group.
- * Items without answers are skipped.
- *
- * An item that cannot be written, e.g. because its `definition` names an element that does not
- * exist, is logged and skipped with the items below it, and the rest of the resource is still
- * extracted, see [skipOnError].
+ * Writes [item] and the items below it into [resource], from [parentAnchor]: its answers go into
+ * the element its `definition` names, when that is for the resource's canonical, and a group's
+ * element anchors the items below it. Items without answers are skipped, and an item that cannot be
+ * written is skipped with the items below it, see [skipOnError].
  */
 internal fun writeItemIntoResource(
   item: ItemInstance,
@@ -188,12 +182,7 @@ private fun ItemInstance.writableDefinitionFor(resource: ExtractedResource): Par
   return definition
 }
 
-/**
- * For a repeating question with several answers whose [definition] ends in a single-value element
- * below a list element, e.g. `Patient.identifier.value`: the path of that list element, which each
- * answer gets its own copy of, with the item's values and child items, as if it were a repetition.
- * Null otherwise.
- */
+/** For a repeating question with several answers, see [repeatedListElementParentPath]. */
 private fun ItemInstance.repeatedListParentPath(
   definition: ParsedDefinition,
   anchor: ElementAnchor,

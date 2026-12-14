@@ -39,10 +39,8 @@ private val json = Json {
  * Questionnaire-level extension, the item itself for an item-level one. [description] names the
  * extension in log messages.
  *
- * The entry's `fullUrl` and request follow SDC, see [evaluateFullUrl] and [toBundleEntry]: an
- * expression that fails or has no result only leaves out its property. A resource that cannot be
- * built, e.g. one that is not valid, is logged and left out, see [skipOnError], and its `fullUrl`
- * is recorded, see [requireNoReferenceToDroppedEntries].
+ * A resource that cannot be built is skipped, see [skipOnError], and its `fullUrl` recorded for
+ * [requireNoReferenceToDroppedEntries].
  */
 internal fun extractEntryOrNull(
   definitionExtract: DefinitionExtract,
@@ -71,19 +69,12 @@ internal fun extractEntryOrNull(
 }
 
 /**
- * Builds the resource for [definitionExtract], as its resource type and its JSON.
+ * Builds the resource for [definitionExtract], as its resource type and its JSON: from the
+ * Questionnaire's own `definitionExtractValue` extensions, for a Questionnaire-level extension, and
+ * from [scopeItems] and the items below them, except items that extract their own resource for the
+ * same canonical. A profile canonical is added to `meta.profile`.
  *
- * The resource starts empty, with the type its `definition` canonical names. Then:
- * 1. for a Questionnaire-level extension, the Questionnaire's own `definitionExtractValue`
- *    extensions are written;
- * 2. each item in [scopeItems], and each item below it, writes its answers and its
- *    `definitionExtractValue` extensions into the elements its `item.definition` names, when that
- *    definition is for this canonical. An item below that declares its own `definitionExtract` for
- *    the canonical is left out: it extracts a separate resource;
- * 3. when the canonical is a profile, it is added to `meta.profile`.
- *
- * @throws Exception when the resource cannot be built. [extractEntryOrNull] logs it and skips the
- *   entry.
+ * @throws Exception when the resource cannot be built
  */
 private fun buildResourceJson(
   definitionExtract: DefinitionExtract,
@@ -139,8 +130,7 @@ private fun buildResourceJson(
 
 /**
  * Fails the extraction when one of [entries] refers to the `fullUrl` of a resource that could not
- * be built. Such a transaction Bundle would be rejected, or leave a resource without the one it
- * depends on, so logging and continuing is not an option here.
+ * be built: the transaction would be rejected or leave the reference dangling.
  *
  * @throws DataExtractionException if there is such a reference
  */

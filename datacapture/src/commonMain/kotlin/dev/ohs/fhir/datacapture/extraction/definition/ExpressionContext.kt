@@ -27,9 +27,8 @@ import dev.ohs.fhir.model.r4.Questionnaire
  * `extractAllocateId` variables in scope. Per the spec, `$extract` expressions only have access to
  * those.
  *
- * Relative paths such as `item.where(...)` resolve against [base]. `%resource` must still be the
- * whole QuestionnaireResponse, but the FHIRPath engine binds it to the evaluation root, so it is
- * rewritten to a variable that holds the QuestionnaireResponse.
+ * Relative paths such as `item.where(...)` resolve against [base], and `%resource` is the whole
+ * QuestionnaireResponse, see [replaceResourceEnvironmentVariable].
  */
 internal class ExpressionContext(
   val extraction: ExtractionRun,
@@ -48,8 +47,7 @@ internal class ExpressionContext(
   }
 
   /**
-   * Evaluates [expression]. An expression that fails to evaluate is logged and yields nothing: SDC
-   * asks for extraction to continue "as if the query had returned no data".
+   * Evaluates [expression]. An expression that fails to evaluate is logged and yields nothing.
    *
    * An expression that uses a per-answer `extractAllocateId` variable is evaluated once per answer,
    * with that answer's id, and the results are concatenated: `%id` yields every answer's id. The

@@ -72,23 +72,18 @@ object TemplateExtractionEngine {
       questionnaire.item.any { item -> item.hasTemplateExtractExtensionRecursively() }
 
   /**
-   * Runs one template extraction pass for the provided questionnaire/response pair.
+   * Extracts resources from [questionnaireResponse] with its templates. A Questionnaire without
+   * templates yields an empty `Bundle`.
    *
-   * A questionnaire that does not declare template extraction yields an empty transaction `Bundle`.
-   *
-   * @throws DataExtractionException if the questionnaire response is for another questionnaire (by
-   *   canonical URL and version, or by `Questionnaire/{id}`), if any declared template reference
-   *   cannot be resolved to a contained resource, or if template evaluation encounters a fatal
-   *   extraction error.
+   * @throws DataExtractionException if the response is for another Questionnaire, a template
+   *   reference does not resolve to a contained resource, or template evaluation fails fatally.
    */
   fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle =
     extractWithOutcome(questionnaire, questionnaireResponse).bundle
 
   /**
-   * Runs template extraction like [extract], and also returns the conditional request headers of
-   * `templateExtract` extensions that were left out of the entries because their expressions have
-   * no value or fail to evaluate. Check them before submitting the Bundle when an unconditional
-   * request is not acceptable, see [ExtractionOutcome].
+   * Like [extract], and also returns the conditional request headers of `templateExtract`
+   * extensions that were left out, see [ExtractionOutcome].
    *
    * @throws DataExtractionException like [extract]
    */
@@ -163,15 +158,9 @@ object TemplateExtractionEngine {
   }
 
   /**
-   * Walks [questionnaireItems] together with their matching [responseItems], by `linkId`, and
-   * extracts the item-level templates. The child items are matched only against the response items
-   * of their own parent occurrence.
-   *
-   * Each item's matching response items are split into occurrences (see [toOccurrences]): one per
-   * repetition of a repeating group and one per answer of a repeating question. Item-level
-   * templates are extracted once per occurrence, and its `extractAllocateId` variables are passed
-   * down to the items below it. Every matching response item is extracted, including several for a
-   * non-repeating Questionnaire item.
+   * Extracts the item-level templates of [questionnaireItems] and the items below them, once per
+   * occurrence (see [toOccurrences]) of their [responseItems], matched by `linkId`. Each
+   * occurrence's `extractAllocateId` variables are passed down to the items below it.
    */
   private fun traverseQuestionnaireItems(
     questionnaire: Questionnaire,
