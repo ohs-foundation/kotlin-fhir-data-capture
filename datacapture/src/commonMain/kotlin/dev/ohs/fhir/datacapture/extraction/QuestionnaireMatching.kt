@@ -15,9 +15,6 @@
  */
 package dev.ohs.fhir.datacapture.extraction
 
-import dev.ohs.fhir.datacapture.extraction.definition.canonicalMatches
-import dev.ohs.fhir.datacapture.extraction.definition.canonicalUrl
-import dev.ohs.fhir.datacapture.extraction.definition.canonicalVersion
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
@@ -25,30 +22,33 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
  * Fails the extraction when [questionnaireResponse] is for a Questionnaire other than
  * [questionnaire].
  *
- * @throws InvalidExtractionInputException if [questionnaireMismatchOrNull] finds a mismatch.
+ * @throws InvalidExtractionInputException if [questionnaireMismatchMessage] finds a mismatch.
  */
 internal fun requireMatchingQuestionnaire(
   questionnaire: Questionnaire,
   questionnaireResponse: QuestionnaireResponse,
 ) {
-  questionnaireMismatchOrNull(questionnaire, questionnaireResponse)?.let {
+  questionnaireMismatchMessage(questionnaire, questionnaireResponse)?.let {
     throw InvalidExtractionInputException(it)
   }
 }
 
 /**
- * Null when [questionnaireResponse] is for [questionnaire], else a message describing the mismatch.
+ * Returns a message describing the mismatch when [questionnaireResponse] is for another
+ * Questionnaire than [questionnaire]; null when it is for [questionnaire].
  *
- * A response without a `questionnaire` is for any Questionnaire. Otherwise it must refer to the
- * Questionnaire by its canonical URL, optionally with a `|version` that matches when both state
- * one, or by its id with a relative reference (`Questionnaire/123`).
- *
- * An absolute URL is only ever compared with the Questionnaire's canonical URL when it has one:
- * `https://server/fhir/Questionnaire/123` cannot be told apart from another Questionnaire's
- * canonical URL, so it is matched by id only for a Questionnaire without a URL. A reference that
- * cannot be compared, because the Questionnaire has no id, or neither a URL nor an id, is accepted.
+ * How `QuestionnaireResponse.questionnaire` is compared:
+ * - absent: matches any Questionnaire.
+ * - the Questionnaire's canonical `url`: matches. A `|version` must equal the Questionnaire's
+ *   `version` when both state one.
+ * - a relative `Questionnaire/{id}`: matches the Questionnaire's `id`.
+ * - another absolute URL, e.g. `https://server/fhir/Questionnaire/123`: does not match a
+ *   Questionnaire with a `url`, as it cannot be told apart from another Questionnaire's canonical
+ *   URL. Without a `url`, it matches by the id it ends in.
+ * - a reference that cannot be compared, because the Questionnaire has no `id`, or neither a `url`
+ *   nor an `id`: matches.
  */
-internal fun questionnaireMismatchOrNull(
+internal fun questionnaireMismatchMessage(
   questionnaire: Questionnaire,
   questionnaireResponse: QuestionnaireResponse,
 ): String? {
@@ -66,7 +66,7 @@ internal fun questionnaireMismatchOrNull(
   val responseUrl = responseCanonical.canonicalUrl
   val responseQuestionnaireId = responseUrl.questionnaireReferenceId
   val isRelativeReference = responseUrl.startsWith("Questionnaire/")
-  val urlMatches =
+  val referenceMatches =
     when {
       questionnaireUrl != null && canonicalMatches(responseCanonical, questionnaireUrl) -> true
 
@@ -82,14 +82,14 @@ internal fun questionnaireMismatchOrNull(
       // An absolute URL can be compared unless the Questionnaire has neither a URL nor an id.
       else -> questionnaireId == null
     }
-  if (urlMatches && versionMatches) {
+  if (referenceMatches && versionMatches) {
     return null
   }
-  val described =
+  val questionnaireLabel =
     questionnaireUrl?.let { url -> questionnaireVersion?.let { "$url|$it" } ?: url }
       ?: questionnaireId?.let { "Questionnaire/$it" }
       ?: "(no url or id)"
-  return "Mismatching Questionnaire $described and QuestionnaireResponse " +
+  return "Mismatching Questionnaire $questionnaireLabel and QuestionnaireResponse " +
     "(for Questionnaire $responseCanonical)."
 }
 

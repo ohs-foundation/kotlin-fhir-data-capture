@@ -38,17 +38,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 
-// Conversions of answer, fixed and FHIRPath values into FHIR JSON for a target element. A complex
-// element's serial descriptor is named after its FHIR type (e.g. `CodeableConcept`); a primitive's
-// is not, so primitive targets are told apart only where needed (`FhirDecimal`).
-
 /** Wider choice types to try when a choice element has no variant for a value's own type. */
 private val CHOICE_TYPE_FALLBACKS = mapOf("Coding" to "CodeableConcept", "Date" to "DateTime")
 
 /**
- * The choice-variant suffixes to try for [value], most specific first: its FHIR type name (`value`
- * + `Quantity`), then a wider type it converts to. A Coding goes into a CodeableConcept, and a date
- *   is a valid dateTime (e.g. R4 `Observation.effective[x]` has no date variant).
+ * The choice-variant suffixes to try for [value], most specific first: its FHIR type name, e.g.
+ * `Quantity` for `valueQuantity`, then a wider type it converts to. A Coding goes into a
+ * CodeableConcept, and a date is a valid dateTime (e.g. R4 `Observation.effective[x]` has no date
+ * variant).
  *
  * @throws IllegalArgumentException if [value] has no FHIR type
  */
@@ -81,32 +78,35 @@ private fun fhirTypeName(value: Any): String =
   } ?: throw IllegalArgumentException("Unsupported choice value type ${value::class}")
 
 /**
- * Encodes [value] for an element whose serial descriptor is [target], converting it when its type
- * differs:
+ * Encodes an answer, fixed or FHIRPath [value] as FHIR JSON for an element whose serial descriptor
+ * is [descriptor], converting it when its type differs:
  * - a Coding into a CodeableConcept wraps it, and into a primitive (e.g. a `code`) keeps its code;
  * - a string into a CodeableConcept becomes its `text`, e.g. a free-text open-choice answer;
  * - a string into a Reference becomes its `reference`, and a Reference into a primitive keeps it;
  * - a Quantity into a decimal keeps its value;
  * - a number or boolean into a string element becomes its text.
  *
- * @throws IllegalArgumentException if [value] cannot be written into [target]
+ * A complex element's descriptor is named after its FHIR type (e.g. `CodeableConcept`); a
+ * primitive's is not, so primitive targets are told apart only where needed (`FhirDecimal`).
+ *
+ * @throws IllegalArgumentException if [value] cannot be written into such an element
  */
-internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
-  if (target.serialName == "CodeableConcept" && value is Coding) {
-    return buildJsonObject { put("coding", buildJsonArray { add(encode(value, target)) }) }
+internal fun encodeForElement(value: Any, descriptor: SerialDescriptor): JsonElement {
+  if (descriptor.serialName == "CodeableConcept" && value is Coding) {
+    return buildJsonObject { put("coding", buildJsonArray { add(toFhirJson(value, descriptor)) }) }
   }
   // Answers arrive as FHIR `string` elements, expression results as Kotlin strings.
   val string = (value as? FhirString)?.value ?: value as? String
-  if (target.serialName == "CodeableConcept" && string != null) {
+  if (descriptor.serialName == "CodeableConcept" && string != null) {
     return buildJsonObject { put("text", JsonPrimitive(string)) }
   }
-  if (target.serialName == "Reference" && string != null) {
+  if (descriptor.serialName == "Reference" && string != null) {
     return buildJsonObject { put("reference", JsonPrimitive(string)) }
   }
 
-  val encoded = encode(value, target)
+  val encoded = toFhirJson(value, descriptor)
   if (
-    target.kind == PrimitiveKind.STRING &&
+    descriptor.kind == PrimitiveKind.STRING &&
       encoded is JsonPrimitive &&
       encoded !is JsonNull &&
       !encoded.isString
@@ -114,14 +114,14 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
     // E.g. an integer answer for `Identifier.value`: a string element takes a JSON string.
     return JsonPrimitive(encoded.content)
   }
-  if (target.kind == StructureKind.CLASS && encoded !is JsonNull) {
+  if (descriptor.kind == StructureKind.CLASS && encoded !is JsonNull) {
     // Fail here, where only this value is skipped, not when the whole resource is decoded.
-    val unknownField = (encoded as? JsonObject)?.keys?.firstOrNull { !target.hasField(it) }
+    val unknownField = (encoded as? JsonObject)?.keys?.firstOrNull { !descriptor.hasField(it) }
     require(encoded is JsonObject && unknownField == null) {
-      "Cannot write ${value::class.simpleName} into element '${target.serialName}'."
+      "Cannot write ${value::class.simpleName} into element '${descriptor.serialName}'."
     }
   }
-  if (target.kind !is PrimitiveKind || encoded !is JsonObject) {
+  if (descriptor.kind !is PrimitiveKind || encoded !is JsonObject) {
     return encoded
   }
   val keptField =
@@ -131,18 +131,19 @@ internal fun encodeForField(value: Any, target: SerialDescriptor): JsonElement {
       is Reference -> "reference"
 
       is Quantity,
-      is FhirPathQuantity -> "value".takeIf { target.serialName == "FhirDecimal" }
+      is FhirPathQuantity -> "value".takeIf { descriptor.serialName == "FhirDecimal" }
 
       else -> null
     }
   return keptField?.let { encoded[it] }
     ?: throw IllegalArgumentException(
-      "Cannot write ${value::class.simpleName} into primitive element '${target.serialName}'."
+      "Cannot write ${value::class.simpleName} into primitive element '${descriptor.serialName}'."
     )
 }
 
-private fun encode(value: Any, target: SerialDescriptor): JsonElement =
-  FhirPathService.toJsonElement(value, path = target.serialName)
+/** [value] as FHIR JSON, as is; [descriptor] names it in error messages. */
+private fun toFhirJson(value: Any, descriptor: SerialDescriptor): JsonElement =
+  FhirPathService.toJsonElement(value, path = descriptor.serialName)
 
 private fun SerialDescriptor.hasField(name: String): Boolean =
   getElementIndex(name) != CompositeDecoder.UNKNOWN_NAME

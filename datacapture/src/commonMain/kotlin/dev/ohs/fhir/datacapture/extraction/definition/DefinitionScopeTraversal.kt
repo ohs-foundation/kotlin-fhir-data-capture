@@ -17,113 +17,114 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.elementValue
+import dev.ohs.fhir.datacapture.extensions.isGroup
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.model.r4.Bundle
 
 /**
- * Recursively finds nested `definitionExtract` scopes below the Questionnaire root.
+ * Extracts the entries of the `definitionExtract` extensions declared on [items] and on the items
+ * below them.
  *
- * The SDC definition-based rules say that item-level `definitionExtract` directives only create a
- * resource when the corresponding QuestionnaireResponse item has answers (see
- * [QuestionnaireItemResponsePair.hasContentForScope]), and that repeating items create a distinct
- * resource per repetition. This traversal enforces both rules while also carrying inherited
- * `extractAllocateId` variables down the tree.
+ * SDC extracts an item-level resource only when the item has answers for it (see
+ * [ItemInstance.hasAnswersForResource]), and one resource per repetition of a repeating item. Each
+ * item instance's `extractAllocateId` variables are added to [inheritedAllocateIds] for the items
+ * below it.
  */
-internal fun extractNestedDefinitionScopeEntries(
-  pairs: List<QuestionnaireItemResponsePair>,
-  inputs: ExtractionInputs,
+internal fun extractItemLevelEntries(
+  items: List<ItemInstance>,
+  extraction: ExtractionRun,
   inheritedAllocateIds: Map<String, String>,
 ): List<Bundle.Entry> =
-  pairs.flatMap { pair ->
-    pair.scopeInstances.flatMap { instance ->
-      val allocateIds = inheritedAllocateIds + instance.allocatedIds
-      extractEntriesForScopeInstance(instance, inputs, allocateIds) +
-        extractNestedDefinitionScopeEntries(instance.children, inputs, allocateIds)
+  items.flatMap { item ->
+    item.answerInstancesOrSelf.flatMap { instance ->
+      val allocateIds = inheritedAllocateIds + instance.allocateIds
+      extractEntriesDeclaredOn(instance, extraction, allocateIds) +
+        extractItemLevelEntries(instance.children, extraction, allocateIds)
     }
   }
 
-private fun extractEntriesForScopeInstance(
-  instance: QuestionnaireItemResponsePair,
-  inputs: ExtractionInputs,
+private fun extractEntriesDeclaredOn(
+  instance: ItemInstance,
+  extraction: ExtractionRun,
   allocateIds: Map<String, String>,
 ): List<Bundle.Entry> {
-  val scope =
-    ExpressionScope(
-      inputs = inputs,
+  val context =
+    ExpressionContext(
+      extraction = extraction,
       base = instance.responseItem,
       questionnaireItem = instance.questionnaireItem,
       allocateIds = allocateIds,
     )
   return instance.definitionExtracts.mapNotNull { definitionExtract ->
-    if (!instance.hasContentForScope(definitionExtract.definition)) {
+    if (!instance.hasAnswersForResource(definitionExtract.definition)) {
       return@mapNotNull null
     }
     extractEntryOrNull(
       definitionExtract,
-      scope,
+      context,
       listOf(instance),
-      scopeDescription =
-        "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition '${definitionExtract.definition}'",
+      description =
+        "item '${instance.questionnaireItem.linkId.value.orEmpty()}' definition " +
+          "'${definitionExtract.definition}'",
     )
   }
 }
 
 /**
- * Applies one aligned Questionnaire/QuestionnaireResponse item pair to [resource].
+ * Writes [item] and the items below it into [resource], starting from [parentAnchor].
  *
- * If the item's `Questionnaire.item.definition` belongs to the resource's canonical, its answers
- * populate the matching StructureDefinition path. Group items act as anchors for repeated
- * backbone/collection elements so descendant answers land in the same extracted object instance, as
- * described by the SDC parent/child matching rules.
+ * When the item's `definition` is for the resource's canonical, its answers are written into the
+ * element it names. A group's element becomes the anchor of the items below it, so that their
+ * answers go into the same element, e.g. one `Patient.contact` per repetition of a contact group.
+ * Items without answers are skipped.
  *
  * An item that cannot be written, e.g. because its `definition` names an element that does not
- * exist, is logged and skipped with the items below it; the rest of the resource is still
- * extracted. Dropping the whole resource would leave references to it from other resources of the
- * Bundle dangling.
+ * exist, is logged and skipped with the items below it, and the rest of the resource is still
+ * extracted: SDC asks for extraction errors to be logged and for processing to continue.
  */
-internal fun applyQuestionnairePairToDefinitionScope(
-  pair: QuestionnaireItemResponsePair,
-  resource: ScopeResource,
-  inputs: ExtractionInputs,
+internal fun writeItemIntoResource(
+  item: ItemInstance,
+  resource: ExtractedResource,
+  extraction: ExtractionRun,
   inheritedAllocateIds: Map<String, String>,
-  parentAnchor: AnchorContext,
+  parentAnchor: ElementAnchor,
 ) {
-  if (!pair.hasContent) {
+  if (!item.hasAnswerValueInTree) {
     return
   }
   try {
-    applyPairWithContent(pair, resource, inputs, inheritedAllocateIds, parentAnchor)
+    writeItemIntoResourceOrThrow(item, resource, extraction, inheritedAllocateIds, parentAnchor)
   } catch (exception: InvalidExtractionInputException) {
     throw exception
   } catch (exception: Exception) {
-    // SDC: log the error and continue as if the item produced no data.
     Logger.w(
-      "Skipping item '${pair.questionnaireItem.linkId.value.orEmpty()}' in definition-based " +
+      "Skipping item '${item.questionnaireItem.linkId.value.orEmpty()}' in definition-based " +
         "extraction because it could not be written.",
       exception,
     )
   }
 }
 
-private fun applyPairWithContent(
-  pair: QuestionnaireItemResponsePair,
-  resource: ScopeResource,
-  inputs: ExtractionInputs,
+/** [writeItemIntoResource] without its checks: throws when the item cannot be written. */
+private fun writeItemIntoResourceOrThrow(
+  item: ItemInstance,
+  resource: ExtractedResource,
+  extraction: ExtractionRun,
   inheritedAllocateIds: Map<String, String>,
-  parentAnchor: AnchorContext,
+  parentAnchor: ElementAnchor,
 ) {
-  val allocateIds = inheritedAllocateIds + pair.allocatedIds
-  val definitionPath = pair.definitionPathFor(resource.canonical)
-  definitionPath?.let(resource::requireWritable)
-  if (definitionPath?.pathSegments?.isEmpty() == true && !pair.questionnaireItem.isGroup()) {
+  val questionnaireItem = item.questionnaireItem
+  val allocateIds = inheritedAllocateIds + item.allocateIds
+  val definition = item.definitionFor(resource.canonical)
+  definition?.let(resource::requireWritable)
+  if (definition?.elementPath?.isEmpty() == true && !questionnaireItem.isGroup) {
     throw InvalidExtractionInputException(
-      "Question '${pair.questionnaireItem.linkId.value.orEmpty()}' has definition " +
-        "'${pair.questionnaireItem.definition?.value}', which names a resource and not one of its " +
+      "Question '${questionnaireItem.linkId.value.orEmpty()}' has definition " +
+        "'${questionnaireItem.definition?.value}', which names a resource and not one of its " +
         "elements."
     )
   }
-  val anchorPath =
-    definitionPath?.let { computeItemAnchorPath(pair.questionnaireItem, it.pathSegments) }
+  val anchorPath = definition?.let { itemAnchorPath(questionnaireItem, it.elementPath) }
   // A child whose definition is not under its parent group's path (e.g. `Patient.birthDate` inside
   // a `Patient.name` group) is anchored at their nearest common ancestor instead.
   val baseAnchor = anchorPath?.let(parentAnchor::nearestAnchorContaining) ?: parentAnchor
@@ -131,21 +132,21 @@ private fun applyPairWithContent(
   // Several answers to a single-value element under a list element, e.g. a repeating
   // `Patient.identifier.value`: each answer gets its own list element, with the item's values and
   // child items, as if it were a repetition.
-  val firstAnswer = pair.responseItem.answer.firstNotNullOfOrNull { it.elementValue }
+  val sampleAnswerValue = item.responseItem.answer.firstNotNullOfOrNull { it.elementValue }
   val repeatedListParentPath =
-    if (definitionPath != null && firstAnswer != null && pair.answerInstances.size > 1) {
-      repeatedListElementParentPath(baseAnchor, definitionPath.pathSegments, firstAnswer)
+    if (definition != null && sampleAnswerValue != null && item.answerInstances.size > 1) {
+      repeatedListElementParentPath(baseAnchor, definition.elementPath, sampleAnswerValue)
     } else {
       null
     }
   if (repeatedListParentPath != null) {
     // Only the last list element repeats: the answers share the elements above it.
-    val sharedAnchor = ensureDefinitionPathAnchor(baseAnchor, repeatedListParentPath)
-    for (answer in pair.answerInstances) {
-      applyQuestionnairePairToDefinitionScope(
-        answer,
+    val sharedAnchor = extendAnchor(baseAnchor, repeatedListParentPath)
+    for (answerInstance in item.answerInstances) {
+      writeItemIntoResource(
+        answerInstance,
         resource,
-        inputs,
+        extraction,
         inheritedAllocateIds,
         sharedAnchor,
       )
@@ -155,52 +156,46 @@ private fun applyPairWithContent(
 
   val directAnchor =
     anchorPath?.let {
-      val anchor =
-        if (it == baseAnchor.path) {
-          baseAnchor
-        } else {
-          ensureDefinitionPathAnchor(parentAnchor = baseAnchor, anchorPath = it)
-        }
-      if (pair.questionnaireItem.isGroup()) resource.claimGroupElement(anchor, pair)
+      val anchor = if (it == baseAnchor.path) baseAnchor else extendAnchor(baseAnchor, it)
+      if (questionnaireItem.isGroup) resource.recordGroupElement(anchor, item)
       anchor
     }
 
-  if (!pair.questionnaireItem.isGroup() && definitionPath != null) {
-    val answerValues = pair.responseItem.answer.mapNotNull { it.elementValue }
+  if (!questionnaireItem.isGroup && definition != null) {
+    val answerValues = item.responseItem.answer.mapNotNull { it.elementValue }
     if (answerValues.isNotEmpty()) {
-      writeValuesToDefinitionPath(
+      writeValues(
         anchor = directAnchor ?: resource.root,
-        fullPath = definitionPath.pathSegments,
-        rawValues = answerValues,
-        failOnMultipleValuesForSingularElement = true,
-        answersFor = resource,
+        elementPath = definition.elementPath,
+        values = answerValues,
+        answersOf = resource,
       )
     }
   }
 
-  applyDefinitionExtractValueDirectives(
-    directives = pair.definitionExtractValues,
+  applyDefinitionExtractValues(
+    extractValues = item.definitionExtractValues,
     resource = resource,
-    scope =
-      ExpressionScope(
-        inputs,
-        pair.responseItem,
-        pair.questionnaireItem,
-        allocateIds,
-        pair.answerAllocatedIds,
+    context =
+      ExpressionContext(
+        extraction = extraction,
+        base = item.responseItem,
+        questionnaireItem = questionnaireItem,
+        allocateIds = allocateIds,
+        answerAllocateIds = item.answerAllocateIds,
       ),
     parentAnchor = parentAnchor,
     directAnchor = directAnchor,
   )
 
-  for (instance in pair.scopeInstances) {
+  for (instance in item.answerInstancesOrSelf) {
     for (child in instance.children) {
       if (child.startsOwnScopeFor(resource.canonical)) continue
-      applyQuestionnairePairToDefinitionScope(
-        pair = child,
+      writeItemIntoResource(
+        item = child,
         resource = resource,
-        inputs = inputs,
-        inheritedAllocateIds = allocateIds + instance.allocatedIds,
+        extraction = extraction,
+        inheritedAllocateIds = allocateIds + instance.allocateIds,
         parentAnchor = directAnchor ?: parentAnchor,
       )
     }

@@ -18,7 +18,7 @@ package dev.ohs.fhir.datacapture.fhirpath
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class ResourceEnvironmentVariableTest {
+class EnvironmentVariablesTest {
   @Test
   fun replaceResourceEnvironmentVariableShouldReplaceResourceVariable() {
     assertEquals("%qr", "%resource".replaceResourceEnvironmentVariable("qr"))

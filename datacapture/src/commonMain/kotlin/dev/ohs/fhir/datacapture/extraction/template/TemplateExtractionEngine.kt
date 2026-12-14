@@ -19,11 +19,11 @@ import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.findContainedBundle
 import dev.ohs.fhir.datacapture.extensions.findContainedResource
-import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
@@ -97,7 +97,7 @@ object TemplateExtractionEngine {
 
     try {
       val rootVariables = allocateIdVariables(questionnaire.allocateIdVariableNames)
-      val rootScope =
+      val questionnaireContext =
         TemplateEvaluationScope(
           questionnaire = questionnaire,
           questionnaireResponse = questionnaireResponse,
@@ -109,12 +109,12 @@ object TemplateExtractionEngine {
       val rootBundleEntries =
         questionnaire.templateExtractBundleReference
           ?.let { templateReference ->
-            extractBundleTemplate(templateReference, rootScope, "Questionnaire")
+            extractBundleTemplate(templateReference, questionnaireContext, "Questionnaire")
           }
           .orEmpty()
       val entries =
         questionnaire.templateExtractExtensions.mapNotNull { definition ->
-          extractTemplate(definition, rootScope, "Questionnaire")
+          extractTemplate(definition, questionnaireContext, "Questionnaire")
         }
       val traversedEntries =
         traverseQuestionnaireItems(
@@ -166,7 +166,7 @@ object TemplateExtractionEngine {
       val matchingResponseItems = responseItemsByLinkId[questionnaireItem.linkId.value].orEmpty()
       if (matchingResponseItems.isEmpty()) return@flatMap emptyList()
 
-      questionnaireItem.toExtractionContexts(matchingResponseItems).flatMap { extractionContext ->
+      questionnaireItem.toOccurrences(matchingResponseItems).flatMap { occurrence ->
         val currentVariables =
           inheritedVariables + allocateIdVariables(questionnaireItem.allocateIdVariableNames)
         val scope =
@@ -174,7 +174,7 @@ object TemplateExtractionEngine {
             questionnaire = questionnaire,
             questionnaireResponse = questionnaireResponse,
             questionnaireItem = questionnaireItem,
-            context = extractionContext.baseContext,
+            context = occurrence.baseContext,
             variables = currentVariables,
           )
 
@@ -193,7 +193,7 @@ object TemplateExtractionEngine {
               questionnaire = questionnaire,
               questionnaireResponse = questionnaireResponse,
               questionnaireItems = questionnaireItem.item,
-              responseItems = extractionContext.childResponseItems,
+              responseItems = occurrence.childResponseItems,
               inheritedVariables = currentVariables,
             )
           } else {
@@ -315,7 +315,7 @@ object TemplateExtractionEngine {
       definition.fullUrlExpression
         ?.let { evaluateExpression(it, scope) }
         ?.let { values -> FhirPathService.toStringValue(values, "$path.fullUrl") }
-        ?.takeIf { it.isNotBlank() } ?: generateAllocatedFullUrl()
+        ?.takeIf { it.isNotBlank() } ?: newUuidUrn()
 
     val requestUrl =
       if (resourceId.isNullOrBlank()) {
@@ -372,7 +372,7 @@ object TemplateExtractionEngine {
     scope.evaluateFhirPath(expression)
 
   private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =
-    variableNames.associateWith { generateAllocatedFullUrl() }
+    variableNames.associateWith { newUuidUrn() }
 }
 
 /** Returns `true` when this questionnaire item subtree declares template extraction anywhere. */

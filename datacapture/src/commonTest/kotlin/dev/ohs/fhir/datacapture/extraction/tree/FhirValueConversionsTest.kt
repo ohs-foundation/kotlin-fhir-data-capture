@@ -48,7 +48,7 @@ class FhirValueConversionsTest {
 
   @Test
   fun wrapsCodingForCodeableConcept() {
-    val encoded = encodeForField(coding, CodeableConcept.serializer().descriptor).jsonObject
+    val encoded = encodeForElement(coding, CodeableConcept.serializer().descriptor).jsonObject
     assertEquals(
       "M",
       encoded.getValue("coding").toString().let {
@@ -62,7 +62,7 @@ class FhirValueConversionsTest {
     val reference = Reference.serializer().descriptor
     assertEquals(
       "Patient/p1",
-      encodeForField(FhirString(value = "Patient/p1"), reference)
+      encodeForElement(FhirString(value = "Patient/p1"), reference)
         .jsonObject
         .getValue("reference")
         .jsonPrimitive
@@ -70,7 +70,11 @@ class FhirValueConversionsTest {
     )
     assertEquals(
       "Patient/p2",
-      encodeForField("Patient/p2", reference).jsonObject.getValue("reference").jsonPrimitive.content,
+      encodeForElement("Patient/p2", reference)
+        .jsonObject
+        .getValue("reference")
+        .jsonPrimitive
+        .content,
     )
   }
 
@@ -78,11 +82,11 @@ class FhirValueConversionsTest {
   fun keepsCodeAndReferenceForPrimitive() {
     assertEquals(
       JsonPrimitive("M"),
-      encodeForField(coding, field(Identifier.serializer().descriptor, "system")),
+      encodeForElement(coding, field(Identifier.serializer().descriptor, "system")),
     )
     assertEquals(
       JsonPrimitive("Patient/p1"),
-      encodeForField(
+      encodeForElement(
         Reference(reference = FhirString(value = "Patient/p1")),
         field(Identifier.serializer().descriptor, "system"),
       ),
@@ -95,7 +99,7 @@ class FhirValueConversionsTest {
       Quantity(value = Decimal(value = FhirDecimal.fromBigDecimal(BigDecimal.fromInt(72))))
     assertEquals(
       "72",
-      encodeForField(quantity, field(Quantity.serializer().descriptor, "value"))
+      encodeForElement(quantity, field(Quantity.serializer().descriptor, "value"))
         .jsonPrimitive
         .content,
     )

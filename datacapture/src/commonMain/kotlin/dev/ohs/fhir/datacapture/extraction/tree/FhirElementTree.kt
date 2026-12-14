@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.tree
 
+import dev.ohs.fhir.datacapture.fhirpath.FHIR_DATA_TYPE_NAMES
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.encoding.CompositeDecoder
@@ -47,7 +48,7 @@ internal fun SerialDescriptor.fhirField(name: String, sample: Any? = null): Fhir
   if (index != CompositeDecoder.UNKNOWN_NAME) {
     return fieldAt(index)
   }
-  val isChoice = (0 until elementsCount).any { getElementName(it).isVariantOf(name) }
+  val isChoice = (0 until elementsCount).any { getElementName(it).isChoiceVariantOf(name) }
   require(isChoice) { "Field '$name' was not found in $serialName" }
   requireNotNull(sample) { "Cannot resolve choice '$name' without a value." }
   val variantIndex =
@@ -69,61 +70,6 @@ private fun SerialDescriptor.fieldAt(index: Int): FhirField {
   )
 }
 
-/** The FHIR data types a choice element (`value[x]`) can take, as they end its variant names. */
-private val CHOICE_TYPE_NAMES =
-  setOf(
-    "Base64Binary",
-    "Boolean",
-    "Canonical",
-    "Code",
-    "Date",
-    "DateTime",
-    "Decimal",
-    "Id",
-    "Instant",
-    "Integer",
-    "Markdown",
-    "Oid",
-    "PositiveInt",
-    "String",
-    "Time",
-    "UnsignedInt",
-    "Uri",
-    "Url",
-    "Uuid",
-    "Address",
-    "Age",
-    "Annotation",
-    "Attachment",
-    "CodeableConcept",
-    "Coding",
-    "ContactPoint",
-    "Count",
-    "Distance",
-    "Duration",
-    "HumanName",
-    "Identifier",
-    "Money",
-    "Period",
-    "Quantity",
-    "Range",
-    "Ratio",
-    "Reference",
-    "SampledData",
-    "Signature",
-    "Timing",
-    "ContactDetail",
-    "Contributor",
-    "DataRequirement",
-    "Expression",
-    "ParameterDefinition",
-    "RelatedArtifact",
-    "TriggerDefinition",
-    "UsageContext",
-    "Dosage",
-    "Meta",
-  )
-
 /**
  * The choice element that field [fieldName] of this element is a variant of: `value` for
  * `valueQuantity`. Null for a field that is not a choice variant. The descriptor does not mark
@@ -135,18 +81,20 @@ internal fun SerialDescriptor.choiceNameOf(fieldName: String): String? =
     .map { fieldName.take(it) }
     .firstOrNull { choiceName ->
       getElementIndex(choiceName) == CompositeDecoder.UNKNOWN_NAME &&
-        fieldName.removePrefix(choiceName) in CHOICE_TYPE_NAMES &&
+        fieldName.removePrefix(choiceName) in FHIR_DATA_TYPE_NAMES &&
         (0 until elementsCount).count {
           val name = getElementName(it)
-          name.isVariantOf(choiceName) && name.removePrefix(choiceName) in CHOICE_TYPE_NAMES
+          name.isChoiceVariantOf(choiceName) &&
+            name.removePrefix(choiceName) in FHIR_DATA_TYPE_NAMES
         } >= 2
     }
 
-private fun String.isVariantOf(name: String) =
-  length > name.length && startsWith(name) && this[name.length].isUpperCase()
+/** True when this field name is a variant of the choice element [choiceName]: `valueQuantity`. */
+internal fun String.isChoiceVariantOf(choiceName: String): Boolean =
+  length > choiceName.length && startsWith(choiceName) && this[choiceName.length].isUpperCase()
 
-/** A value in the tree: an element, a list, or a JSON literal (e.g. a primitive). */
-internal sealed interface TreeValue {
+/** A node of the tree being built: an element, a list, or a JSON literal (e.g. a primitive). */
+internal sealed interface FhirNode {
   fun toJsonElement(): JsonElement
 }
 
@@ -158,19 +106,19 @@ internal sealed interface TreeValue {
  * built here by FHIR name and decoded into the model at the end; the model checks required elements
  * and codes only then.
  */
-internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
-  private val values = mutableMapOf<String, TreeValue>()
+internal class FhirElementNode(val descriptor: SerialDescriptor) : FhirNode {
+  private val values = mutableMapOf<String, FhirNode>()
 
   /** The field named [name], see [fhirField]. */
   fun field(name: String, sample: Any? = null): FhirField = descriptor.fhirField(name, sample)
 
   /**
-   * The element in complex [field]: a new element appended for a list, or the existing (else new)
-   * element for a single field.
+   * Returns the element to write into in complex [field]: for a list, a new element appended to it;
+   * for a single field, the element already there, else a new one.
    *
    * @throws IllegalArgumentException if [field] is primitive
    */
-  fun child(field: FhirField): FhirElementNode {
+  fun appendOrGetChild(field: FhirField): FhirElementNode {
     require(field.valueDescriptor.kind == StructureKind.CLASS) {
       "Cannot descend into primitive field ${field.name}"
     }
@@ -190,7 +138,7 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
    */
   fun write(field: FhirField, values: List<Any>) {
     val encoded =
-      values.map { encodeForField(it, field.valueDescriptor).toTree(field.valueDescriptor) }
+      values.map { encodeForElement(it, field.valueDescriptor).toTree(field.valueDescriptor) }
     if (field.isList) {
       listFor(field).values.addAll(encoded)
       return
@@ -199,33 +147,36 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
     val existing = this.values[field.name]
     if (existing is FhirElementNode && value is FhirElementNode) {
       // Keep the element that anchors and earlier values already point at.
-      existing.mergeFrom(value)
+      existing.mergeNode(value)
     } else {
       this.values[field.name] = value
     }
   }
 
   /**
-   * Merges complex [value] into this element, e.g. a fixed Identifier into the Identifier an item
-   * maps to. Its fields are merged into this element's, see [mergeFrom].
+   * Merges the complex FHIR value [value] into this element, e.g. a fixed Identifier into the
+   * Identifier an item maps to. Its fields are merged into this element's, see [mergeNode].
    *
    * @throws IllegalArgumentException if [value] is not complex
    */
-  fun merge(value: Any) {
-    val encoded = encodeForField(value, descriptor).toTree(descriptor)
+  fun mergeValue(value: Any) {
+    val encoded = encodeForElement(value, descriptor).toTree(descriptor)
     require(encoded is FhirElementNode) {
       "Cannot merge ${value::class.simpleName} into ${descriptor.serialName}."
     }
-    mergeFrom(encoded)
+    mergeNode(encoded)
   }
 
-  /** Merges [other] into this element: elements recursively, lists appended, the rest replaced. */
-  private fun mergeFrom(other: FhirElementNode) {
+  /**
+   * Merges the node [other] into this element: elements recursively, lists appended, the rest
+   * replaced.
+   */
+  private fun mergeNode(other: FhirElementNode) {
     for ((name, value) in other.values) {
       val existing = values[name]
       when {
-        existing is FhirElementNode && value is FhirElementNode -> existing.mergeFrom(value)
-        existing is TreeList && value is TreeList -> existing.values.addAll(value.values)
+        existing is FhirElementNode && value is FhirElementNode -> existing.mergeNode(value)
+        existing is FhirListNode && value is FhirListNode -> existing.values.addAll(value.values)
         else -> values[name] = value
       }
     }
@@ -235,7 +186,7 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
   fun valuesOf(field: FhirField): List<JsonElement> =
     when (val value = values[field.name]) {
       null -> emptyList()
-      is TreeList -> value.values.map { it.toJsonElement() }
+      is FhirListNode -> value.values.map { it.toJsonElement() }
       else -> listOf(value.toJsonElement())
     }
 
@@ -252,14 +203,14 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
     }
   }
 
-  private fun listFor(field: FhirField): TreeList =
-    values[field.name] as? TreeList ?: TreeList().also { values[field.name] = it }
+  private fun listFor(field: FhirField): FhirListNode =
+    values[field.name] as? FhirListNode ?: FhirListNode().also { values[field.name] = it }
 
   private companion object {
     /**
      * Converts JSON for a value of [descriptor] into the tree, keeping complex values as elements.
      */
-    fun JsonElement.toTree(descriptor: SerialDescriptor): TreeValue =
+    fun JsonElement.toTree(descriptor: SerialDescriptor): FhirNode =
       when {
         this is JsonObject && descriptor.kind == StructureKind.CLASS ->
           FhirElementNode(descriptor).also { node ->
@@ -267,7 +218,7 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
               val index = descriptor.getElementIndex(name)
               node.values[name] =
                 if (index == CompositeDecoder.UNKNOWN_NAME) {
-                  TreeLiteral(child)
+                  FhirLiteralNode(child)
                 } else {
                   child.toTree(descriptor.getElementDescriptor(index))
                 }
@@ -275,14 +226,15 @@ internal class FhirElementNode(val descriptor: SerialDescriptor) : TreeValue {
           }
 
         this is JsonArray && descriptor.kind == StructureKind.LIST ->
-          TreeList(mapTo(mutableListOf()) { it.toTree(descriptor.getElementDescriptor(0)) })
+          FhirListNode(mapTo(mutableListOf()) { it.toTree(descriptor.getElementDescriptor(0)) })
 
-        else -> TreeLiteral(this)
+        else -> FhirLiteralNode(this)
       }
   }
 }
 
-private class TreeList(val values: MutableList<TreeValue> = mutableListOf()) : TreeValue {
+/** A list field's values. */
+private class FhirListNode(val values: MutableList<FhirNode> = mutableListOf()) : FhirNode {
   override fun toJsonElement(): JsonElement = buildJsonArray {
     values.map { it.toJsonElement() }.filterNot { it.isEmpty() }.forEach(::add)
   }
@@ -292,6 +244,7 @@ private class TreeList(val values: MutableList<TreeValue> = mutableListOf()) : T
 private fun JsonElement.isEmpty(): Boolean =
   this == JsonNull || (this is JsonObject && isEmpty()) || (this is JsonArray && isEmpty())
 
-private class TreeLiteral(val value: JsonElement) : TreeValue {
+/** A value kept as JSON, e.g. a primitive, or a field the descriptor does not know. */
+private class FhirLiteralNode(val value: JsonElement) : FhirNode {
   override fun toJsonElement(): JsonElement = value
 }

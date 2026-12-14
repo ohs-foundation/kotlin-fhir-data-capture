@@ -17,7 +17,8 @@ package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
-import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
+import dev.ohs.fhir.datacapture.extensions.hasDefinitionExtractRecursively
+import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -31,17 +32,15 @@ internal const val EXTENSION_DEFINITION_EXTRACT_VALUE_URL: String =
   "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-definitionExtractValue"
 
 /**
- * Implements the SDC definition-based extraction workflow for completed [QuestionnaireResponse]s.
+ * Extracts FHIR resources from a [QuestionnaireResponse] with SDC definition-based extraction.
  *
- * The SDC "Form Data Extraction" guide describes this approach as:
- * - locating each `definitionExtract` scope that initiates a resource
- * - creating a stub resource for that scope
- * - walking the scoped Questionnaire/QuestionnaireResponse items
- * - populating matching `Questionnaire.item.definition` paths and `definitionExtractValue`
- *   directives that share the same canonical definition
- * - assembling the resulting resource into a transaction `Bundle.entry`
+ * Each `definitionExtract` extension, on the Questionnaire or on an item, extracts one resource of
+ * the resource type or profile its `definition` canonical names: one per instance of the item that
+ * has answers for it. Items whose `definition` is `<canonical>#<element id>` write their answers
+ * into that element, and `definitionExtractValue` extensions write fixed or calculated values. The
+ * resources are returned as the entries of a transaction `Bundle`.
  *
- * Reference: https://build.fhir.org/ig/HL7/sdc/en/extraction.html#definition-extract
+ * Reference: https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract
  */
 object DefinitionExtractionEngine {
   /** True when [questionnaire] declares a `definitionExtract` at its root or on any item. */
@@ -52,11 +51,10 @@ object DefinitionExtractionEngine {
   /**
    * Extracts resources from [questionnaireResponse] using SDC definition-based rules.
    *
-   * Some `definitionExtract.definition` canonicals point at custom StructureDefinitions whose last
-   * URL segment is the profile id rather than a core FHIR resource type. When local typed
-   * `item.definition` or `definitionExtractValue.definition` hints are not present, callers can
-   * provide [resolveProfileResourceType] to map that canonical to a supported base resource type
-   * such as `Observation`.
+   * A `definitionExtract` canonical may name a profile rather than a core resource type. The
+   * resource type is then read from the element ids of the definitions that write into it, e.g.
+   * `Observation` for `<profile>#Observation.value[x]`. When there are none, pass
+   * [resolveProfileResourceType] to map the profile canonical to its resource type.
    *
    * @throws dev.ohs.fhir.datacapture.extraction.DataExtractionException if the Questionnaire or
    *   QuestionnaireResponse is invalid for extraction, e.g. several answers for a single-value
@@ -72,28 +70,28 @@ object DefinitionExtractionEngine {
   ): Bundle {
     requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
 
-    val rootPairs =
+    val topLevelItems =
       alignQuestionnaireItemsWithResponseItems(questionnaire.item, questionnaireResponse.item)
-    val rootAllocateIds =
-      questionnaire.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() }
-    val inputs = ExtractionInputs(questionnaire, questionnaireResponse, resolveProfileResourceType)
-    val rootScope =
-      ExpressionScope(
-        inputs = inputs,
+    val questionnaireAllocateIds =
+      questionnaire.allocateIdVariableNames.associateWith { newUuidUrn() }
+    val extraction = ExtractionRun(questionnaire, questionnaireResponse, resolveProfileResourceType)
+    val questionnaireContext =
+      ExpressionContext(
+        extraction = extraction,
         base = questionnaireResponse,
         questionnaireItem = null,
-        allocateIds = rootAllocateIds,
+        allocateIds = questionnaireAllocateIds,
       )
     val entries =
-      questionnaire.definitionExtractExtensions.mapNotNull { definitionExtract ->
+      questionnaire.definitionExtracts.mapNotNull { definitionExtract ->
         extractEntryOrNull(
           definitionExtract,
-          rootScope,
-          rootPairs,
-          scopeDescription = "Questionnaire definition '${definitionExtract.definition}'",
+          questionnaireContext,
+          topLevelItems,
+          description = "Questionnaire definition '${definitionExtract.definition}'",
         )
-      } + extractNestedDefinitionScopeEntries(rootPairs, inputs, rootAllocateIds)
-    requireNoReferenceToDroppedEntries(inputs.droppedFullUrls, entries)
+      } + extractItemLevelEntries(topLevelItems, extraction, questionnaireAllocateIds)
+    requireNoReferenceToDroppedEntries(extraction.droppedFullUrls, entries)
 
     if (entries.isEmpty()) {
       Logger.w(

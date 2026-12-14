@@ -16,9 +16,9 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
-import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import dev.ohs.fhir.model.r4.Bundle
 import kotlinx.serialization.json.Json
@@ -33,77 +33,127 @@ private val json = Json {
 }
 
 /**
- * Executes one `definitionExtract` scope and returns the `Bundle.entry` JSON for that scope.
+ * Extracts the `Bundle.entry` for one `definitionExtract` extension, or returns null when the entry
+ * cannot be built.
  *
- * This is the spec's "initiate resource extraction" step. It creates the stub resource identified
- * by the `definitionExtract.definition`, applies any root/item `definitionExtractValue` directives
- * in scope, walks descendant items whose `Questionnaire.item.definition` canonical matches the
- * scoped canonical, and then assembles request metadata such as `fullUrl`, `method`, and
- * conditional headers. [scope] is the Questionnaire root (no item) or the item declaring the
- * `definitionExtract`, and [scopePairs] the pairs it covers.
+ * [context] is where the extension is declared: the Questionnaire, or one instance of an item.
+ * [scopeItems] are the items the resource is built from: the top-level items for a
+ * Questionnaire-level extension, the item itself for an item-level one. [description] names the
+ * extension in log messages.
+ *
+ * SDC asks for extraction errors to be logged and for processing to continue, so an entry that
+ * cannot be built is logged and left out: an expression fails, a conditional request header has no
+ * value, or the resource is not valid. Its `fullUrl` is recorded, see
+ * [requireNoReferenceToDroppedEntries]. An [InvalidExtractionInputException] still fails the whole
+ * extraction, and an [Error] is not caught.
  */
-internal fun extractBundleEntryForDefinitionScope(
-  definitionExtract: DefinitionExtractConfig,
-  scope: ExpressionScope,
-  scopePairs: List<QuestionnaireItemResponsePair>,
-): JsonObject {
-  val inputs = scope.inputs
-  val isRootScope = scope.questionnaireItem == null
-  val rootDirectives =
-    if (isRootScope) {
-      inputs.questionnaire.extension.definitionExtractValueDefinitions
+internal fun extractEntryOrNull(
+  definitionExtract: DefinitionExtract,
+  context: ExpressionContext,
+  scopeItems: List<ItemInstance>,
+  description: String,
+): Bundle.Entry? {
+  val fullUrl =
+    skipOnError(description) {
+      definitionExtract.fullUrlExpression?.let(context::evaluateToString) ?: newUuidUrn()
+    } ?: return null
+  val entry =
+    skipOnError(description) {
+      buildEntryJson(definitionExtract, context, scopeItems, fullUrl)?.let {
+        json.decodeFromJsonElement(Bundle.Entry.serializer(), it)
+      }
+    }
+  if (entry == null) {
+    context.extraction.droppedFullUrls += fullUrl
+  }
+  return entry
+}
+
+/** Runs [block], or logs its exception and returns null; see [extractEntryOrNull]. */
+private inline fun <T> skipOnError(description: String, block: () -> T): T? =
+  try {
+    block()
+  } catch (exception: InvalidExtractionInputException) {
+    throw exception
+  } catch (exception: Exception) {
+    Logger.w("Skipping definition-based extraction for $description.", exception)
+    null
+  }
+
+/**
+ * Builds the `Bundle.entry` JSON for [definitionExtract], or returns null when its request cannot
+ * be built, see [buildRequestJson].
+ *
+ * The resource starts empty, with the type its `definition` canonical names. Then:
+ * 1. for a Questionnaire-level extension, the Questionnaire's own `definitionExtractValue`
+ *    extensions are written;
+ * 2. each item in [scopeItems], and each item below it, writes its answers and its
+ *    `definitionExtractValue` extensions into the elements its `item.definition` names, when that
+ *    definition is for this canonical. An item below that declares its own `definitionExtract` for
+ *    the canonical is left out: it extracts a separate resource;
+ * 3. when the canonical is a profile, it is added to `meta.profile`.
+ *
+ * @throws Exception when the resource cannot be built. [extractEntryOrNull] logs it and skips the
+ *   entry.
+ */
+private fun buildEntryJson(
+  definitionExtract: DefinitionExtract,
+  context: ExpressionContext,
+  scopeItems: List<ItemInstance>,
+  fullUrl: String,
+): JsonObject? {
+  val extraction = context.extraction
+  val isQuestionnaireLevel = context.questionnaireItem == null
+  val questionnaireExtractValues =
+    if (isQuestionnaireLevel) {
+      extraction.questionnaire.extension.definitionExtractValues
     } else {
       emptyList()
     }
   val resourceType =
-    inferResourceType(
+    resolveResourceType(
       definitionCanonical = definitionExtract.definition,
-      rootDirectives = rootDirectives,
-      scopePairs = scopePairs,
-      resolveProfileResourceType = inputs.resolveProfileResourceType,
+      questionnaireExtractValues = questionnaireExtractValues,
+      scopeItems = scopeItems,
+      resolveProfileResourceType = extraction.resolveProfileResourceType,
     )
-  val rootDescriptor = resourceDescriptor(resourceType)
-  val resourceNode = FhirElementNode(rootDescriptor)
+  val resourceNode = FhirElementNode(resourceDescriptor(resourceType))
   val resource =
-    ScopeResource(
+    ExtractedResource(
       canonical = definitionExtract.definition,
       resourceType = resourceType,
-      root = AnchorContext(path = emptyList(), node = resourceNode),
+      root = ElementAnchor(path = emptyList(), node = resourceNode),
     )
 
-  applyDefinitionExtractValueDirectives(
-    directives = rootDirectives,
+  applyDefinitionExtractValues(
+    extractValues = questionnaireExtractValues,
     resource = resource,
-    scope = scope,
+    context = context,
     parentAnchor = resource.root,
     directAnchor = null,
   )
-  for (pair in scopePairs) {
-    // At the Questionnaire root the scope pairs are the top-level items, which may start their own
-    // scope. For an item-level scope the single pair is the scope item itself.
-    if (isRootScope && pair.startsOwnScopeFor(resource.canonical)) continue
-    applyQuestionnairePairToDefinitionScope(
-      pair = pair,
+  for (item in scopeItems) {
+    // A top-level item may declare its own `definitionExtract` for the canonical. An item-level
+    // extension's only scope item is the item that declares it.
+    if (isQuestionnaireLevel && item.startsOwnScopeFor(resource.canonical)) continue
+    writeItemIntoResource(
+      item = item,
       resource = resource,
-      inputs = inputs,
-      inheritedAllocateIds = scope.allocateIds,
+      extraction = extraction,
+      inheritedAllocateIds = context.allocateIds,
       parentAnchor = resource.root,
     )
   }
 
-  addProfileIfNeeded(resourceNode, definitionExtract.definition, resourceType)
+  addProfileUnlessCoreResource(resourceNode, definitionExtract.definition, resourceType)
 
   val resourceId = resourceNode.valuesOf(resourceNode.field("id")).singleOrNull()?.asString()
+  val request =
+    buildRequestJson(definitionExtract, context, resourceType, resourceId) ?: return null
   return buildJsonObject {
-    put(
-      "fullUrl",
-      JsonPrimitive(
-        definitionExtract.fullUrlExpression?.let(scope::evaluateToString)
-          ?: generateAllocatedFullUrl()
-      ),
-    )
+    put("fullUrl", JsonPrimitive(fullUrl))
     put("resource", resourceNode.toJsonObject(resourceType))
-    put("request", buildRequestJson(definitionExtract, scope, resourceType, resourceId))
+    put("request", request)
   }
 }
 
@@ -111,63 +161,44 @@ internal fun extractBundleEntryForDefinitionScope(
  * Builds `Bundle.entry.request`: `PUT Type/id` when the resource has an id, `POST Type` otherwise,
  * plus the conditional headers, from their expressions.
  *
- * @throws IllegalStateException if an `ifNoneMatch`, `ifMatch` or `ifNoneExist` expression has no
- *   result, which skips the entry.
+ * Returns null, and logs why, when an `ifNoneMatch`, `ifMatch` or `ifNoneExist` expression has no
+ * result: leaving the header out would turn a conditional request into an unconditional one, e.g.
+ * an `ifNoneExist` built from an unanswered item would create a duplicate on every submit.
  */
 private fun buildRequestJson(
-  definitionExtract: DefinitionExtractConfig,
-  scope: ExpressionScope,
+  definitionExtract: DefinitionExtract,
+  context: ExpressionContext,
   resourceType: String,
   resourceId: String?,
-): JsonObject = buildJsonObject {
-  put("method", JsonPrimitive(if (resourceId == null) "POST" else "PUT"))
-  put("url", JsonPrimitive(if (resourceId == null) resourceType else "$resourceType/$resourceId"))
-  listOf(
-      "ifNoneMatch" to definitionExtract.ifNoneMatchExpression,
-      "ifMatch" to definitionExtract.ifMatchExpression,
-      "ifNoneExist" to definitionExtract.ifNoneExistExpression,
-    )
-    .forEach { (key, expression) ->
-      if (expression == null) return@forEach
-      // Leaving the condition out would turn a conditional request into an unconditional one, e.g.
-      // an `ifNoneExist` built from an unanswered item would create a duplicate on every submit.
-      val condition =
-        checkNotNull(scope.evaluateToString(expression)) {
-          "The $key expression '$expression' has no result, so the request cannot be conditional."
+): JsonObject? {
+  val conditions =
+    listOf(
+        "ifNoneMatch" to definitionExtract.ifNoneMatchExpression,
+        "ifMatch" to definitionExtract.ifMatchExpression,
+        "ifNoneExist" to definitionExtract.ifNoneExistExpression,
+      )
+      .mapNotNull { (key, expression) ->
+        if (expression == null) return@mapNotNull null
+        val condition = context.evaluateToString(expression)
+        if (condition == null) {
+          Logger.w(
+            "Skipping the entry for definition '${definitionExtract.definition}': its $key " +
+              "expression '$expression' has no result, so the request cannot be conditional."
+          )
+          return null
         }
-      put(key, JsonPrimitive(condition))
-    }
-  // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing".
-  definitionExtract.ifModifiedSinceExpression?.let(scope::evaluateToInstant)?.let {
-    put("ifModifiedSince", JsonPrimitive(it))
-  }
-}
-
-/**
- * Extracts the entry of one `definitionExtract` scope, see [extractBundleEntryForDefinitionScope],
- * or returns null when it cannot be built. The `fullUrl` of such a dropped entry is recorded, see
- * [requireNoReferenceToDroppedEntries].
- */
-internal fun extractEntryOrNull(
-  definitionExtract: DefinitionExtractConfig,
-  scope: ExpressionScope,
-  scopePairs: List<QuestionnaireItemResponsePair>,
-  scopeDescription: String,
-): Bundle.Entry? {
-  val entry =
-    materializeValidEntryOrNull(scopeDescription) {
-      extractBundleEntryForDefinitionScope(definitionExtract, scope, scopePairs)
-    }
-  if (entry == null) {
-    val fullUrl =
-      try {
-        definitionExtract.fullUrlExpression?.let(scope::evaluateToString)
-      } catch (exception: Exception) {
-        null
+        key to condition
       }
-    fullUrl?.let { scope.inputs.droppedFullUrls += it }
+  // SDC: `ifModifiedSince` "evaluates to a date time value - or nothing", so no result only leaves
+  // the header out. Unlike the headers above, that cannot create a duplicate. A failed evaluation
+  // still throws.
+  val ifModifiedSince = definitionExtract.ifModifiedSinceExpression?.let(context::evaluateToInstant)
+  return buildJsonObject {
+    put("method", JsonPrimitive(if (resourceId == null) "POST" else "PUT"))
+    put("url", JsonPrimitive(if (resourceId == null) resourceType else "$resourceType/$resourceId"))
+    conditions.forEach { (key, condition) -> put(key, JsonPrimitive(condition)) }
+    ifModifiedSince?.let { put("ifModifiedSince", JsonPrimitive(it)) }
   }
-  return entry
 }
 
 /**
@@ -191,31 +222,6 @@ internal fun requireNoReferenceToDroppedEntries(
     )
   }
 }
-
-/**
- * Decodes an extracted entry, or returns null if it does not materialize as a valid `Bundle.entry`.
- *
- * The SDC guide says extraction errors should be logged and processing should continue as though
- * the failed query or directive produced no data. This helper keeps that behavior localized to one
- * resource scope instead of failing the whole extraction transaction. An
- * [InvalidExtractionInputException] still fails the whole extraction, and an [Error] (e.g.
- * OutOfMemoryError) is not caught.
- */
-internal inline fun materializeValidEntryOrNull(
-  scopeDescription: String,
-  block: () -> JsonObject,
-): Bundle.Entry? =
-  try {
-    json.decodeFromJsonElement(Bundle.Entry.serializer(), block())
-  } catch (exception: InvalidExtractionInputException) {
-    throw exception
-  } catch (exception: Exception) {
-    Logger.w(
-      "Skipping definition-based extraction for $scopeDescription because it could not be fully materialized.",
-      exception,
-    )
-    null
-  }
 
 private fun JsonElement.asString(): String? =
   (this as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }

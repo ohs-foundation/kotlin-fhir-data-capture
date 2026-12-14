@@ -18,12 +18,19 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import dev.ohs.fhir.model.r4.Resource
 import kotlinx.serialization.descriptors.SerialDescriptor
 
-internal object DefinitionExtractResourceRegistry {
+/**
+ * The serial descriptor of each resource type that kotlin-fhir models, by resource type name, read
+ * from the polymorphic [Resource] serializer. Extraction builds resources against these
+ * descriptors, see [dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode].
+ */
+internal object ResourceDescriptors {
   private val descriptorsByType: Map<String, SerialDescriptor> by lazy {
     val resourceDescriptor = Resource.serializer().descriptor
-    val union = resourceDescriptor.getElementDescriptor(resourceDescriptor.getElementIndex("value"))
-    (0 until union.elementsCount).associate { index ->
-      union.getElementName(index) to union.getElementDescriptor(index)
+    // The polymorphic serializer's `value` element lists every resource type, by name.
+    val resourceTypes =
+      resourceDescriptor.getElementDescriptor(resourceDescriptor.getElementIndex("value"))
+    (0 until resourceTypes.elementsCount).associate { index ->
+      resourceTypes.getElementName(index) to resourceTypes.getElementDescriptor(index)
     }
   }
   internal val supportedResourceTypes: Set<String>

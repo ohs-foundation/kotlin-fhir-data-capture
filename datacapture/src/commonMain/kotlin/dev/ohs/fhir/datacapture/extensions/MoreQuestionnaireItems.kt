@@ -20,6 +20,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.decimal.toBigDecimal
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewType
+import dev.ohs.fhir.datacapture.extraction.definition.EXTENSION_DEFINITION_EXTRACT_URL
 import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractDefinition
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Attachment
@@ -970,6 +971,14 @@ private fun List<Questionnaire.Item>.flattenInto(output: MutableList<Questionnai
     it.item.flattenInto(output)
   }
 }
+
+internal val Questionnaire.Item.isGroup: Boolean
+  get() = type.value == Questionnaire.QuestionnaireItemType.Group
+
+/** True when this item, or an item below it, declares a `definitionExtract` extension. */
+internal fun Questionnaire.Item.hasDefinitionExtractRecursively(): Boolean =
+  extension.any { it.url == EXTENSION_DEFINITION_EXTRACT_URL } ||
+    item.any { it.hasDefinitionExtractRecursively() }
 
 internal val Questionnaire.Item.isRepeatedGroup: Boolean
   get() = type.value == Questionnaire.QuestionnaireItemType.Group && repeats?.value == true

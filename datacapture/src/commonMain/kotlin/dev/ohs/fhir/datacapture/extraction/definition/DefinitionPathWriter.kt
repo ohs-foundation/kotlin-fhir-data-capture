@@ -16,116 +16,138 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
+import dev.ohs.fhir.datacapture.extensions.isGroup
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.tree.choiceNameOf
 import dev.ohs.fhir.datacapture.extraction.tree.fhirField
+import dev.ohs.fhir.model.r4.Questionnaire
+
+// Element paths here are lists of JSON field names below the resource, e.g. `[name, family]` for
+// `Patient.name.family`, see [ParsedDefinition.elementPath].
 
 /**
- * Writes extracted answer/fixed/calculated values into the StructureDefinition path named by
- * `Questionnaire.item.definition` or `definitionExtractValue.definition`.
+ * Writes [values] into the element at [elementPath], creating the elements between [anchor] and it.
+ * The elements in between need no item of their own: SDC lets an item write into an element whose
+ * parent no item names.
  *
- * This implements the spec rule that intermediate resource elements do not need matching
- * Questionnaire items; the extractor creates the missing backbone/data type objects as needed and
- * only enforces cardinality when the target leaf is singular. [answersFor] is the resource being
- * built when [rawValues] are an item's answers, so that answers of several items for one
- * single-value element fail, see [ScopeResource.requireUnansweredSingleValueField].
+ * [answersOf] is set when [values] are an item's answers: several answers for a single-value
+ * element then fail the extraction, also when they come from several items, see
+ * [ExtractedResource.requireUnansweredSingleValueField]. Otherwise, for the result of a
+ * `definitionExtractValue` expression, the first value is kept with a warning.
  */
-internal fun writeValuesToDefinitionPath(
-  anchor: AnchorContext,
-  fullPath: List<String>,
-  rawValues: List<Any>,
-  failOnMultipleValuesForSingularElement: Boolean = false,
-  answersFor: ScopeResource? = null,
+internal fun writeValues(
+  anchor: ElementAnchor,
+  elementPath: List<String>,
+  values: List<Any>,
+  answersOf: ExtractedResource? = null,
 ) {
-  if (fullPath == anchor.path) {
+  val failOnMultipleValues = answersOf != null
+  if (elementPath == anchor.path) {
     // The anchor's own element, e.g. a fixed Identifier on a group mapped to `Patient.identifier`.
-    anchor.node.merge(singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement))
+    anchor.node.mergeValue(singleValue(values, elementPath, failOnMultipleValues))
     return
   }
-  val parent = ensureDefinitionPathAnchor(anchor, fullPath.dropLast(1)).node
-  val field = parent.field(fullPath.last(), sample = rawValues.first())
+  val parent = extendAnchor(anchor, elementPath.dropLast(1)).node
+  val field = parent.field(elementPath.last(), sample = values.first())
   if (field.isList) {
-    parent.write(field, rawValues)
+    parent.write(field, values)
     return
   }
   val choiceName =
-    fullPath.last().takeIf { it != field.name } ?: parent.descriptor.choiceNameOf(field.name)
-  answersFor?.requireUnansweredSingleValueField(parent, field.name, choiceName, fullPath)
-  val value = singleValue(rawValues, fullPath, failOnMultipleValuesForSingularElement)
+    elementPath.last().takeIf { it != field.name } ?: parent.descriptor.choiceNameOf(field.name)
+  answersOf?.requireUnansweredSingleValueField(parent, field.name, choiceName, elementPath)
+  val value = singleValue(values, elementPath, failOnMultipleValues)
   parent.write(field, listOf(value))
   // Recorded only once written, so that an answer that could not be written does not count.
-  answersFor?.markSingleValueFieldAnswered(parent, field.name, choiceName)
+  answersOf?.markSingleValueFieldAnswered(parent, field.name, choiceName)
 }
 
 /**
- * When [fullPath] below [anchor] ends in a single-value element under a list element, e.g.
- * `Patient.identifier.value`, the path of the element holding the last such list: SDC repeats the
- * last list element on the path for each answer of a repeating item, rather than putting several
- * answers into one single-value element. Null when the path has no such list element.
+ * Returns the path of the last list element on [elementPath] below [anchor], e.g. `[identifier]`
+ * for `Patient.identifier.value`, when [elementPath] ends in a single-value element; null
+ * otherwise.
+ *
+ * SDC repeats that list element for each answer of a repeating item, rather than putting several
+ * answers into one single-value element. [sample] is one of the answers, to pick the variant of a
+ * choice element.
  */
 internal fun repeatedListElementParentPath(
-  anchor: AnchorContext,
-  fullPath: List<String>,
+  anchor: ElementAnchor,
+  elementPath: List<String>,
   sample: Any,
 ): List<String>? {
   var descriptor = anchor.node.descriptor
   var listParentPath: List<String>? = null
-  for (index in anchor.path.size until fullPath.size - 1) {
-    val field = descriptor.fhirField(fullPath[index])
+  for (index in anchor.path.size until elementPath.size - 1) {
+    val field = descriptor.fhirField(elementPath[index])
     if (field.isList) {
-      listParentPath = fullPath.take(index)
+      listParentPath = elementPath.take(index)
     }
     descriptor = field.valueDescriptor
   }
-  return listParentPath.takeUnless { descriptor.fhirField(fullPath.last(), sample).isList }
+  return listParentPath.takeUnless { descriptor.fhirField(elementPath.last(), sample).isList }
 }
 
 /**
- * The one value for the single-value element at [fullPath]. SDC treats several answers for a
+ * The one value for the single-value element at [elementPath]. SDC treats several answers for a
  * single-value element as an error, so with [failOnMultipleValues] the whole extraction fails.
- * Otherwise (several values from a `definitionExtractValue` expression) the first value is kept
- * with a warning.
+ * Otherwise the first value is kept with a warning.
  */
 private fun singleValue(
-  rawValues: List<Any>,
-  fullPath: List<String>,
+  values: List<Any>,
+  elementPath: List<String>,
   failOnMultipleValues: Boolean,
 ): Any {
-  if (rawValues.size > 1 && failOnMultipleValues) {
+  if (values.size > 1 && failOnMultipleValues) {
     throw InvalidExtractionInputException(
-      "Element '${fullPath.joinToString(".")}' holds a single value but received " +
-        "${rawValues.size} answers."
+      "Element '${elementPath.joinToString(".")}' holds a single value but received " +
+        "${values.size} answers."
     )
   }
-  if (rawValues.size > 1) {
+  if (values.size > 1) {
     Logger.w(
-      "Element '${fullPath.joinToString(".")}' has cardinality 0..1/1..1 but received " +
-        "${rawValues.size} answers. Using the first answer and discarding the rest."
+      "Element '${elementPath.joinToString(".")}' holds a single value but received " +
+        "${values.size} values. Using the first value and discarding the rest."
     )
   }
-  return rawValues.first()
+  return values.first()
 }
 
 /**
- * Creates the elements from [parentAnchor] down to [anchorPath] and returns the last one.
+ * Returns the anchor at [anchorPath], creating the elements from [parentAnchor] down to it.
  *
- * Each list element on the way is a new element. Per the SDC mapping table, an item or value below
- * a list element creates its own element (e.g. `Patient.identifier.value` creates an Identifier);
- * values share one only through a common anchor: a group mapped to that element, or the same item.
+ * Each list element on the way is a new element: per the SDC mapping table, an item or value below
+ * a list element creates its own element (e.g. `Patient.identifier.value` creates an Identifier).
+ * Values share one only through a common anchor: a group mapped to that element, or the same item.
  * A single-value element on the way is reused.
  */
-internal fun ensureDefinitionPathAnchor(
-  parentAnchor: AnchorContext,
-  anchorPath: List<String>,
-): AnchorContext {
+internal fun extendAnchor(parentAnchor: ElementAnchor, anchorPath: List<String>): ElementAnchor {
   require(anchorPath.startsWithPath(parentAnchor.path)) {
     "Anchor path '${anchorPath.joinToString(".")}' must extend parent anchor " +
       "'${parentAnchor.path.joinToString(".")}'."
   }
   var anchor = parentAnchor
   for (segment in anchorPath.drop(parentAnchor.path.size)) {
-    val node = anchor.node.child(anchor.node.field(segment))
-    anchor = AnchorContext(path = anchor.path + segment, node = node, parent = anchor)
+    val node = anchor.node.appendOrGetChild(anchor.node.field(segment))
+    anchor = ElementAnchor(path = anchor.path + segment, node = node, parent = anchor)
   }
   return anchor
 }
+
+/**
+ * The path of the element that [questionnaireItem], whose definition names [elementPath], anchors:
+ * for a group, the element itself, which the items below it write into; for a question, the
+ * element's parent, which the answer is written into.
+ */
+internal fun itemAnchorPath(
+  questionnaireItem: Questionnaire.Item,
+  elementPath: List<String>,
+): List<String> = if (questionnaireItem.isGroup) elementPath else valueAnchorPath(elementPath)
+
+/** The path of the parent of the element at [elementPath]; empty for the resource's own fields. */
+internal fun valueAnchorPath(elementPath: List<String>): List<String> =
+  if (elementPath.size <= 1) emptyList() else elementPath.dropLast(1)
+
+/** True when this path is [prefix] or below it. */
+internal fun List<String>.startsWithPath(prefix: List<String>): Boolean =
+  size >= prefix.size && take(prefix.size) == prefix

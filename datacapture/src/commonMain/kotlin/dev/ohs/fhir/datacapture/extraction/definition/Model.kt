@@ -16,20 +16,20 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.canonicalMatches
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
+import dev.ohs.fhir.datacapture.extraction.tree.isChoiceVariantOf
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
- * Represents one `definitionExtract` directive that initiates extraction of a resource instance.
- *
- * In the SDC definition-extract specification, this directive declares the resource/profile being
- * created for the current scope and can also supply expressions for `Bundle.entry.fullUrl` and
- * `Bundle.entry.request` metadata.
+ * A parsed `definitionExtract` extension: on the Questionnaire or on an item, it extracts one
+ * resource of the resource type or profile its [definition] canonical names. Its expressions give
+ * the entry's `fullUrl` and conditional request headers.
  */
-internal data class DefinitionExtractConfig(
+internal data class DefinitionExtract(
   val definition: String,
   val fullUrlExpression: String?,
   val ifNoneMatchExpression: String?,
@@ -39,77 +39,82 @@ internal data class DefinitionExtractConfig(
 )
 
 /**
- * Represents one `definitionExtractValue` directive in the current extraction scope.
- *
- * Per the SDC definition-extract specification, these directives populate a property in the
- * extracted resource using either a fixed value or a calculated FHIRPath expression, provided the
- * directive's canonical definition matches the active `definitionExtract` scope.
+ * A parsed `definitionExtractValue` extension: writes a fixed value, or the result of a FHIRPath
+ * expression, into the element its [definition] names, in a resource extracted for that
+ * definition's canonical.
  */
-internal data class DefinitionExtractValueConfig(
+internal data class DefinitionExtractValue(
   val definition: String,
   val expression: Expression?,
   val fixedValue: Extension.Value?,
 ) {
-  /** The directive's `definition` parsed, when it is for [canonical]; null otherwise. */
-  fun definitionFor(canonical: String): DefinitionPath? =
-    parseDefinitionPathFor(definition, canonical)
+  /** The extension's `definition` parsed, when it is for [canonical]; null otherwise. */
+  fun definitionFor(canonical: String): ParsedDefinition? =
+    parseDefinitionMatching(definition, canonical)
 }
 
 /**
- * Parsed form of a `Questionnaire.item.definition` or `definitionExtractValue.definition`.
- *
- * The definition-extract specification treats the part before `#` as the scoped
- * StructureDefinition/profile canonical and the part after `#` as the element id/path that should
- * be populated in the extracted resource.
+ * A parsed `Questionnaire.item.definition` or `definitionExtractValue.definition`:
+ * `<canonical>#<element id>`, e.g.
+ * `http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family`.
  */
-internal data class DefinitionPath(
+internal data class ParsedDefinition(
+  /** The canonical before `#`: a resource type or profile. */
   val canonical: String,
+  /** The first part of the element id, e.g. `Patient`. */
   val resourceType: String,
-  val pathSegments: List<String>,
+  /**
+   * The rest of the element id as JSON field names, e.g. `[name, family]`. Slice names are dropped
+   * and choice elements resolved, see [parseDefinition].
+   */
+  val elementPath: List<String>,
   /** The first extension slice on the path, e.g. `extension:birthPlace`; null when it has none. */
   val extensionSlice: String? = null,
 )
 
 /**
- * One Questionnaire item aligned with its QuestionnaireResponse item and child items.
- *
- * The definition-extract spec says traversal happens through the Questionnaire structure while
- * reading values from the QuestionnaireResponse. Each repetition of a repeating group is its own
- * pair. A repeating question is one pair holding all answers, used to write them together, with one
- * [answerInstances] pair per answer that starts scopes and owns the items nested under it. Built by
+ * One instance of a Questionnaire item in the QuestionnaireResponse: the item with one of its
+ * response items, and the instances of its child items. Built by
  * [alignQuestionnaireItemsWithResponseItems].
+ *
+ * Each repetition of a repeating group is its own instance. A repeating question is one instance
+ * holding all its answers, which are written together, with one [answerInstances] entry per answer:
+ * each extracts its own resources and holds the items nested under its answer.
  */
-internal class QuestionnaireItemResponsePair(
+internal class ItemInstance(
   val questionnaireItem: Questionnaire.Item,
   val responseItem: QuestionnaireResponse.Item,
   /** Aligned child items. Empty for a repeating question: they belong to [answerInstances]. */
-  val children: List<QuestionnaireItemResponsePair>,
-  /** For a repeating question, one pair per answer; otherwise empty. */
-  val answerInstances: List<QuestionnaireItemResponsePair>,
+  val children: List<ItemInstance>,
+  /** For a repeating question, one instance per answer; otherwise empty. */
+  val answerInstances: List<ItemInstance>,
   /**
    * `extractAllocateId` variables declared on [questionnaireItem], allocated once for this instance
    * (repetition or answer) so the entry `fullUrl` and every expression evaluated within the
    * instance resolve to the same id.
    */
-  val allocatedIds: Map<String, String>,
+  val allocateIds: Map<String, String>,
 ) {
   /**
    * For a repeating question that declares `extractAllocateId`, each answer's variables. Empty
    * otherwise. The item's own expressions cover all answers, so they see every answer's ids.
    */
-  val answerAllocatedIds: List<Map<String, String>>
-    get() = answerInstances.map { it.allocatedIds }.filter { it.isNotEmpty() }
+  val answerAllocateIds: List<Map<String, String>>
+    get() = answerInstances.map { it.allocateIds }.filter { it.isNotEmpty() }
 
-  /** The instances that start scopes and own child items: [answerInstances], or this pair. */
-  val scopeInstances: List<QuestionnaireItemResponsePair>
+  /**
+   * The instances that extract item-level resources and hold child items: [answerInstances] for a
+   * repeating question, else this instance.
+   */
+  val answerInstancesOrSelf: List<ItemInstance>
     get() = answerInstances.ifEmpty { listOf(this) }
 
-  val definitionExtracts: List<DefinitionExtractConfig> by lazy {
-    questionnaireItem.definitionExtractExtensions
-  }
+  /** The `definitionExtract` extensions declared on the item. */
+  val definitionExtracts: List<DefinitionExtract> by lazy { questionnaireItem.definitionExtracts }
 
-  val definitionExtractValues: List<DefinitionExtractValueConfig> by lazy {
-    questionnaireItem.extension.definitionExtractValueDefinitions
+  /** The `definitionExtractValue` extensions declared on the item. */
+  val definitionExtractValues: List<DefinitionExtractValue> by lazy {
+    questionnaireItem.extension.definitionExtractValues
   }
 
   /**
@@ -117,61 +122,69 @@ internal class QuestionnaireItemResponsePair(
    * may link to any definition, e.g. a DataElement, so a definition for another canonical is not
    * parsed.
    */
-  fun definitionPathFor(canonical: String): DefinitionPath? =
-    questionnaireItem.definition?.value?.let { parseDefinitionPathFor(it, canonical) }
+  fun definitionFor(canonical: String): ParsedDefinition? =
+    questionnaireItem.definition?.value?.let { parseDefinitionMatching(it, canonical) }
 
-  /** True when this item, or an item below it, has an answer value. */
-  val hasContent: Boolean by lazy {
-    hasAnswerValue || children.any { it.hasContent } || answerInstances.any { it.hasContent }
+  /** True when this instance, or an item below it, has an answer value. */
+  val hasAnswerValueInTree: Boolean by lazy {
+    hasOwnAnswerValue ||
+      children.any { it.hasAnswerValueInTree } ||
+      answerInstances.any { it.hasAnswerValueInTree }
   }
 
-  private val hasAnswerValue: Boolean
+  /** True when this instance itself has an answer value. */
+  private val hasOwnAnswerValue: Boolean
     get() = responseItem.answer.any { it.value != null }
 
   /**
    * True when this item has an answer for the resource a `definitionExtract` for [canonical] on it
    * would create. SDC extracts an item-level resource only "if there are answers to that item".
-   * Answers below a descendant that starts a scope of its own belong to that descendant's resource,
-   * so they count only when an item there writes into [canonical], by its `definition` or a
+   * Answers below a descendant that extracts a resource of its own belong to that resource, so they
+   * count only when an item there writes into [canonical], by its `definition` or a
    * `definitionExtractValue`. Otherwise a group whose only answers are for a nested resource would
    * extract a resource without any answer.
    */
-  fun hasContentForScope(canonical: String): Boolean =
-    hasContentForScope(canonical, insideNestedScope = false)
+  fun hasAnswersForResource(canonical: String): Boolean =
+    hasAnswersForResource(canonical, insideNestedResource = false)
 
-  private fun hasContentForScope(canonical: String, insideNestedScope: Boolean): Boolean {
+  private fun hasAnswersForResource(canonical: String, insideNestedResource: Boolean): Boolean {
     val counts =
-      if (insideNestedScope) {
+      if (insideNestedResource) {
         // A group's `definition` alone writes nothing, so only an answer or a value counts.
-        (hasAnswerValue && definitionPathFor(canonical) != null) ||
-          (hasContent && definitionExtractValues.any { it.definitionFor(canonical) != null })
+        (hasOwnAnswerValue && definitionFor(canonical) != null) ||
+          (hasAnswerValueInTree &&
+            definitionExtractValues.any { it.definitionFor(canonical) != null })
       } else {
-        hasAnswerValue
+        hasOwnAnswerValue
       }
     if (counts) {
       return true
     }
-    return answerInstances.any { it.hasContentForScope(canonical, insideNestedScope) } ||
+    return answerInstances.any { it.hasAnswersForResource(canonical, insideNestedResource) } ||
       children.any { child ->
-        // A child scope for the same canonical is never walked for this resource.
+        // A child that extracts its own resource for the same canonical is not written into this
+        // one.
         !child.startsOwnScopeFor(canonical) &&
-          child.hasContentForScope(
+          child.hasAnswersForResource(
             canonical,
-            insideNestedScope = insideNestedScope || child.definitionExtracts.isNotEmpty(),
+            insideNestedResource = insideNestedResource || child.definitionExtracts.isNotEmpty(),
           )
       }
   }
 
   /**
-   * True when this item declares its own `definitionExtract` for [canonical]. Such an item creates
-   * a separate resource, so an enclosing scope for the same canonical must not walk into it.
+   * True when this item declares its own `definitionExtract` for [canonical]. Such an item extracts
+   * a separate resource, so it is not written into an enclosing resource for the same canonical.
    */
   fun startsOwnScopeFor(canonical: String): Boolean =
     definitionExtracts.any { canonicalMatches(it.definition, canonical) }
 }
 
-/** Inputs shared by every scope of one extraction. */
-internal class ExtractionInputs(
+/**
+ * One call of [DefinitionExtractionEngine.extract]: its inputs, shared by every resource it
+ * extracts, and the `fullUrl`s of the resources it had to leave out.
+ */
+internal class ExtractionRun(
   val questionnaire: Questionnaire,
   val questionnaireResponse: QuestionnaireResponse,
   val resolveProfileResourceType: ((String) -> String?)?,
@@ -183,14 +196,18 @@ internal class ExtractionInputs(
   val droppedFullUrls = mutableListOf<String>()
 }
 
-/** The resource built for one `definitionExtract` scope: its canonical and its root node. */
-internal class ScopeResource(
+/**
+ * The resource being built for one `definitionExtract` extension: its canonical, its resource type
+ * and its root element. It also records which single-value elements were written, to fail on
+ * several answers for one of them.
+ */
+internal class ExtractedResource(
   val canonical: String,
   val resourceType: String,
-  val root: AnchorContext,
+  val root: ElementAnchor,
 ) {
   private val groupInstancesByElement =
-    mutableMapOf<FhirElementNode, MutableMap<String, QuestionnaireItemResponsePair>>()
+    mutableMapOf<FhirElementNode, MutableMap<String, ItemInstance>>()
   private val answeredSingleValueFields = mutableMapOf<FhirElementNode, MutableSet<String>>()
   private val answeredChoices = mutableMapOf<FhirElementNode, MutableSet<String>>()
 
@@ -202,7 +219,7 @@ internal class ScopeResource(
    *   slice, whose url is defined by a profile this extractor does not read. Its item or value is
    *   then skipped.
    */
-  fun requireWritable(definition: DefinitionPath) {
+  fun requireWritable(definition: ParsedDefinition) {
     require(definition.resourceType == resourceType) {
       "Element id of resource type '${definition.resourceType}' cannot be written into a " +
         "$resourceType for '$canonical'."
@@ -213,18 +230,18 @@ internal class ScopeResource(
   }
 
   /**
-   * Records that the group instance [pair] is written into the element at [anchor], which its
-   * `definition` names.
+   * Records that the group instance [group] is written into the element at [anchor], which its
+   * `definition` names, and fails if another repetition of the same group already is.
    *
    * @throws InvalidExtractionInputException if another repetition of the same group already is. The
    *   repetitions share the element only when it holds a single value, so each would overwrite the
    *   other; SDC treats several values for a single-value element as an error.
    */
-  fun claimGroupElement(anchor: AnchorContext, pair: QuestionnaireItemResponsePair) {
-    val linkId = pair.questionnaireItem.linkId.value.orEmpty()
+  fun recordGroupElement(anchor: ElementAnchor, group: ItemInstance) {
+    val linkId = group.questionnaireItem.linkId.value.orEmpty()
     val other =
-      groupInstancesByElement.getOrPut(anchor.node) { mutableMapOf() }.getOrPut(linkId) { pair }
-    if (other !== pair) {
+      groupInstancesByElement.getOrPut(anchor.node) { mutableMapOf() }.getOrPut(linkId) { group }
+    if (other !== group) {
       throw InvalidExtractionInputException(
         "Element '${anchor.path.joinToString(".")}' holds a single value but group '$linkId' has " +
           "several repetitions."
@@ -235,17 +252,18 @@ internal class ScopeResource(
   /**
    * Checks that no answers were written yet into the single-value field [fieldName] of [element].
    * For a choice element, [fieldName] is the variant to write (`valueQuantity`) and [choiceName]
-   * the element's name (`value`).
+   * the element's name (`value`). [elementPath] names the element in the error message.
    *
-   * @throws InvalidExtractionInputException if answers of another item, or of another response item
-   *   for the same item, already were, also as another variant of the same choice: together they
-   *   are several answers for a single-value element.
+   * @throws InvalidExtractionInputException if answers were already written into the field by
+   *   another item, or by another response item of the same item. For a choice element, an answer
+   *   written into any of its variants counts. Together they are several answers for a single-value
+   *   element.
    */
   fun requireUnansweredSingleValueField(
     element: FhirElementNode,
     fieldName: String,
     choiceName: String?,
-    fullPath: List<String>,
+    elementPath: List<String>,
   ) {
     val fields = answeredSingleValueFields[element].orEmpty()
     val choices = answeredChoices[element].orEmpty()
@@ -255,7 +273,7 @@ internal class ScopeResource(
         (choiceName != null && fields.any { it.isChoiceVariantOf(choiceName) })
     if (isAnswered) {
       throw InvalidExtractionInputException(
-        "Element '${fullPath.joinToString(".")}' holds a single value but received answers from " +
+        "Element '${elementPath.joinToString(".")}' holds a single value but received answers from " +
           "several items."
       )
     }
@@ -272,28 +290,24 @@ internal class ScopeResource(
   }
 }
 
-/** True when this field name is a variant of the choice element [choiceName]: `valueQuantity`. */
-private fun String.isChoiceVariantOf(choiceName: String): Boolean =
-  length > choiceName.length && startsWith(choiceName) && this[choiceName.length].isUpperCase()
-
 /**
- * Tracks the current write location inside the resource being built for one extraction scope.
+ * An element of the resource being built, at [path] below the resource, that items and values are
+ * written from. A group anchors the items below it at the element its `definition` names, so that
+ * their answers go into that one element; the resource itself is the outermost anchor.
  *
- * As the definition-extract rules walk group items, repeated collections, and descendant
- * definitions, the engine needs to remember which element being built corresponds to the current
- * resource path anchor. [parent] is the anchor of the enclosing element, null for the resource.
+ * [parent] is the anchor of the enclosing element, null for the resource.
  */
-internal class AnchorContext(
+internal class ElementAnchor(
   val path: List<String>,
   val node: FhirElementNode,
-  val parent: AnchorContext? = null,
+  val parent: ElementAnchor? = null,
 ) {
   /**
    * This anchor or its nearest ancestor whose element contains [path]. An item whose definition is
    * outside its parent's element (e.g. `Patient.contact.gender` in a `Patient.contact.name` group)
    * is written from their common ancestor, per the SDC mapping table; at worst, the resource.
    */
-  fun nearestAnchorContaining(path: List<String>): AnchorContext {
+  fun nearestAnchorContaining(path: List<String>): ElementAnchor {
     var anchor = this
     while (!path.startsWithPath(anchor.path)) {
       anchor = anchor.parent ?: break

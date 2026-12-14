@@ -15,6 +15,9 @@
  */
 package dev.ohs.fhir.datacapture.fhirpath
 
+import dev.ohs.fhir.model.r4.Questionnaire
+import dev.ohs.fhir.model.r4.QuestionnaireResponse
+
 /** A FHIRPath string literal, delimited identifier or comment, none of which hold variables. */
 private const val LITERAL_OR_COMMENT =
   """'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|//[^\n]*|/\*[\s\S]*?\*/"""
@@ -33,16 +36,37 @@ private fun environmentVariableRegex(name: String): Regex {
 private val resourceEnvironmentVariableRegex = environmentVariableRegex("resource")
 
 /**
- * A check of whether a FHIRPath expression uses the environment variable [name]. Compiles its
- * pattern once, so keep the check when testing several expressions.
+ * Returns a predicate that is true for a FHIRPath expression that uses the environment variable
+ * [name]. It compiles its pattern once, so keep it when testing several expressions.
  */
-internal fun environmentVariableReferenceCheck(name: String): (String) -> Boolean {
+internal fun environmentVariableMatcher(name: String): (String) -> Boolean {
   val regex = environmentVariableRegex(name)
   return { expression -> regex.findAll(expression).any { it.value.startsWith('%') } }
 }
 
-/** Variable that holds the QuestionnaireResponse for rewritten `%resource` references. */
+/**
+ * Variable that holds the QuestionnaireResponse for rewritten `%resource` references. The `__`
+ * prefix keeps it from clashing with a variable that the Questionnaire declares.
+ */
 internal const val QUESTIONNAIRE_RESPONSE_VARIABLE = "__questionnaireResponse"
+
+/**
+ * Puts the variables that SDC gives extraction expressions: [questionnaireResponse] for rewritten
+ * `%resource` references, `%questionnaire` and, for an item, `%qitem`.
+ */
+internal fun MutableMap<String, Any?>.putExtractionVariables(
+  questionnaire: Questionnaire,
+  questionnaireResponse: QuestionnaireResponse,
+  questionnaireItem: Questionnaire.Item?,
+) {
+  put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
+  put("questionnaire", questionnaire)
+  questionnaireItem?.let {
+    // SDC names the variable `%qitem`; `%qItem` is this library's earlier spelling.
+    put("qitem", it)
+    put("qItem", it)
+  }
+}
 
 /**
  * Replaces every `%resource` reference in this FHIRPath expression with `%[variableName]`.

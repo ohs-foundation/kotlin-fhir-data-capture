@@ -135,12 +135,12 @@ internal object FhirPathService {
     try {
       r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList()
     } catch (exception: Exception) {
-      throw evaluationFailure(expression, exception)
+      throw evaluationException(expression, exception)
     } catch (error: NotImplementedError) {
-      throw evaluationFailure(expression, error)
+      throw evaluationException(expression, error)
     }
 
-  private fun evaluationFailure(expression: String, cause: Throwable) =
+  private fun evaluationException(expression: String, cause: Throwable) =
     DataExtractionException(
       "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
       cause,
@@ -570,6 +570,64 @@ private fun structuredJsonElementOrNull(json: Json, value: Any): JsonElement? =
     is Resource -> json.encodeToJsonElement(Resource.serializer(), value)
     else -> null
   }
+
+/**
+ * The FHIR data type names that [fhirTypeNameOrNull] returns, as they end the variant names of a
+ * choice element (`value[x]`). Keep the two in step.
+ */
+internal val FHIR_DATA_TYPE_NAMES: Set<String> =
+  setOf(
+    "Base64Binary",
+    "Boolean",
+    "Canonical",
+    "Code",
+    "Date",
+    "DateTime",
+    "Decimal",
+    "Id",
+    "Instant",
+    "Integer",
+    "Markdown",
+    "Oid",
+    "PositiveInt",
+    "String",
+    "Time",
+    "UnsignedInt",
+    "Uri",
+    "Url",
+    "Uuid",
+    "Address",
+    "Age",
+    "Annotation",
+    "Attachment",
+    "CodeableConcept",
+    "Coding",
+    "ContactPoint",
+    "Count",
+    "Distance",
+    "Duration",
+    "HumanName",
+    "Identifier",
+    "Money",
+    "Period",
+    "Quantity",
+    "Range",
+    "Ratio",
+    "Reference",
+    "SampledData",
+    "Signature",
+    "Timing",
+    "ContactDetail",
+    "Contributor",
+    "DataRequirement",
+    "Expression",
+    "ParameterDefinition",
+    "RelatedArtifact",
+    "TriggerDefinition",
+    "UsageContext",
+    "Dosage",
+    "Meta",
+  )
 
 /**
  * The FHIR type name of a Kotlin FHIR data type [value], e.g. `Quantity` or `DateTime`; null for

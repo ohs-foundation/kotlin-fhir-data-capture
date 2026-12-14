@@ -18,43 +18,51 @@ package dev.ohs.fhir.datacapture.extraction.definition
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.canonicalMatches
+import dev.ohs.fhir.datacapture.extraction.canonicalUrl
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 
-internal val Questionnaire.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() = extension.parseDefinitionExtracts(where = "the Questionnaire root")
+/** The parsed `definitionExtract` extensions declared on the Questionnaire itself. */
+internal val Questionnaire.definitionExtracts: List<DefinitionExtract>
+  get() = extension.parseDefinitionExtracts(location = "the Questionnaire root")
 
-internal val Questionnaire.Item.definitionExtractExtensions: List<DefinitionExtractConfig>
-  get() = extension.parseDefinitionExtracts(where = "item '${linkId.value.orEmpty()}'")
+/** The parsed `definitionExtract` extensions declared on this item. */
+internal val Questionnaire.Item.definitionExtracts: List<DefinitionExtract>
+  get() = extension.parseDefinitionExtracts(location = "item '${linkId.value.orEmpty()}'")
 
 /**
- * Parses the `definitionExtract` extensions of one item or the root.
+ * Parses the `definitionExtract` extensions of one item or of the Questionnaire. [location] names
+ * them in error messages.
  *
  * @throws InvalidExtractionInputException if two are for the same canonical. SDC says the
  *   definition SHALL be unique in the scope it is introduced in; two on one item have no sensible
  *   result. A nested item may still extract the same canonical: its resource is separate and well
  *   defined, so this is more lenient than the spec.
  */
-private fun List<Extension>.parseDefinitionExtracts(where: String): List<DefinitionExtractConfig> {
-  val configs = parseDirectives(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
-  val duplicates = configs.groupBy { it.definition.canonicalUrl }.filterValues { it.size > 1 }.keys
+private fun List<Extension>.parseDefinitionExtracts(location: String): List<DefinitionExtract> {
+  val definitionExtracts =
+    parseExtensions(EXTENSION_DEFINITION_EXTRACT_URL, ::parseDefinitionExtract)
+  val duplicates =
+    definitionExtracts.groupBy { it.definition.canonicalUrl }.filterValues { it.size > 1 }.keys
   if (duplicates.isNotEmpty()) {
     throw InvalidExtractionInputException(
-      "$where has several definitionExtract extensions for ${duplicates.joinToString()}."
+      "$location has several definitionExtract extensions for ${duplicates.joinToString()}."
     )
   }
-  return configs
+  return definitionExtracts
 }
 
-internal val List<Extension>.definitionExtractValueDefinitions: List<DefinitionExtractValueConfig>
-  get() = parseDirectives(EXTENSION_DEFINITION_EXTRACT_VALUE_URL, ::parseDefinitionExtractValue)
+/** The parsed `definitionExtractValue` extensions in this list. */
+internal val List<Extension>.definitionExtractValues: List<DefinitionExtractValue>
+  get() = parseExtensions(EXTENSION_DEFINITION_EXTRACT_VALUE_URL, ::parseDefinitionExtractValue)
 
 /**
- * Parses the extensions with [url] using [parse]. A malformed directive is logged and skipped, so a
+ * Parses the extensions with [url] using [parse]. A malformed extension is logged and skipped, so a
  * malformed `definitionExtract` skips only its scope and a malformed `definitionExtractValue` only
  * that value. SDC asks extraction errors to be logged and processing to continue.
  */
-private fun <T> List<Extension>.parseDirectives(url: String, parse: (Extension) -> T): List<T> =
+private fun <T> List<Extension>.parseExtensions(url: String, parse: (Extension) -> T): List<T> =
   filter { it.url == url }
     .mapNotNull { extension ->
       try {
@@ -65,11 +73,11 @@ private fun <T> List<Extension>.parseDirectives(url: String, parse: (Extension) 
       }
     }
 
-private fun parseDefinitionExtract(extension: Extension): DefinitionExtractConfig {
+private fun parseDefinitionExtract(extension: Extension): DefinitionExtract {
   val definition =
     extension.extension.firstOrNull { it.url == "definition" }?.value?.asCanonical()?.value?.value
       ?: error("definitionExtract extension is missing its definition canonical")
-  return DefinitionExtractConfig(
+  return DefinitionExtract(
     definition = definition,
     fullUrlExpression = extension.extension.findStringValue("fullUrl"),
     ifNoneMatchExpression = extension.extension.findStringValue("ifNoneMatch"),
@@ -79,7 +87,7 @@ private fun parseDefinitionExtract(extension: Extension): DefinitionExtractConfi
   )
 }
 
-private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValueConfig {
+private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtractValue {
   val definition =
     extension.extension.firstOrNull { it.url == "definition" }?.value?.asUri()?.value?.value
       ?: error("definitionExtractValue extension is missing its definition uri")
@@ -89,7 +97,7 @@ private fun parseDefinitionExtractValue(extension: Extension): DefinitionExtract
     "definitionExtractValue expression language '${expression?.language?.code}' is not supported; " +
       "only FHIRPath is"
   }
-  return DefinitionExtractValueConfig(
+  return DefinitionExtractValue(
     definition = definition,
     expression = expression,
     fixedValue = extension.extension.firstOrNull { it.url == "fixed-value" }?.value,
@@ -100,25 +108,25 @@ private fun List<Extension>.findStringValue(url: String): String? =
   firstOrNull { it.url == url }?.value?.asString()?.value?.value
 
 /**
- * Parses [rawDefinition] when its canonical is [canonical], else returns null. A definition for
- * another canonical belongs to another resource, or to none (e.g. a DataElement), so it is not
- * parsed and cannot fail the extraction.
+ * Parses [rawDefinition] only when its canonical matches [canonical]; returns null for any other
+ * definition. A definition for another canonical belongs to another resource, or to none (e.g. a
+ * DataElement), so it is not parsed and cannot fail the extraction.
  */
-internal fun parseDefinitionPathFor(rawDefinition: String, canonical: String): DefinitionPath? =
+internal fun parseDefinitionMatching(rawDefinition: String, canonical: String): ParsedDefinition? =
   rawDefinition
     .takeIf { canonicalMatches(it.substringBefore('#'), canonical) }
-    ?.let(::parseDefinitionPath)
+    ?.let(::parseDefinition)
 
 /**
  * Parses a `Questionnaire.item.definition` or `definitionExtractValue.definition` value.
  *
- * The part before `#` is the scoped StructureDefinition/profile canonical and the part after `#` is
- * the element id/path that should be populated in the extracted resource.
+ * The part before `#` is the canonical of a resource type or profile, and the part after it the id
+ * of the element to write into, e.g. `Patient.name.family`.
  *
  * @throws InvalidExtractionInputException if there is no `#` or no element id after it. SDC
  *   requires `canonical#elementId`, so the Questionnaire is invalid and the whole extraction fails.
  */
-internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
+internal fun parseDefinition(rawDefinition: String): ParsedDefinition {
   val canonical = rawDefinition.substringBefore("#")
   val elementId = rawDefinition.substringAfter("#", missingDelimiterValue = "")
   if (elementId.isBlank()) {
@@ -129,10 +137,10 @@ internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
   val resourceType = elementId.substringBefore(".")
   val segments =
     elementId.substringAfter(".", missingDelimiterValue = "").split('.').filter { it.isNotBlank() }
-  return DefinitionPath(
+  return ParsedDefinition(
     canonical = canonical,
     resourceType = resourceType,
-    pathSegments = segments.map(::normalizeDefinitionSegment),
+    elementPath = segments.map(::normalizeDefinitionSegment),
     extensionSlice =
       segments.firstOrNull { it.startsWith("extension:") || it.startsWith("modifierExtension:") },
   )
@@ -145,7 +153,7 @@ internal fun parseDefinitionPath(rawDefinition: String): DefinitionPath {
  * - Any other slice name is dropped: `identifier:mrn` becomes `identifier`. Slice constraints such
  *   as fixed values come from the profile, which this extractor does not read. Extension slices
  *   (`extension:birthPlace`) are therefore unsupported: the extension url is not known, so their
- *   items and values are skipped, see [DefinitionPath.extensionSlice].
+ *   items and values are skipped, see [ParsedDefinition.extensionSlice].
  * - A bare choice element loses its `[x]`: `value[x]` becomes `value`, and the concrete type is
  *   picked later from the value being written.
  */
@@ -165,32 +173,3 @@ private fun normalizeDefinitionSegment(segment: String): String =
 
     else -> segment.replace("[x]", "")
   }
-
-/** The URL of this canonical reference, without its `|version` suffix. */
-internal val String.canonicalUrl: String
-  get() = substringBefore('|')
-
-/** The version of this canonical reference (`url|version`), or null when it has none. */
-internal val String.canonicalVersion: String?
-  get() = substringAfter('|', missingDelimiterValue = "").ifEmpty { null }
-
-/** True when two canonicals refer to the same resource, ignoring their versions. */
-internal fun canonicalMatches(left: String, right: String): Boolean =
-  left.canonicalUrl == right.canonicalUrl
-
-internal fun computeItemAnchorPath(
-  questionnaireItem: Questionnaire.Item,
-  fullPath: List<String>,
-): List<String> =
-  when {
-    fullPath.isEmpty() -> emptyList()
-    questionnaireItem.isGroup() -> fullPath
-    fullPath.size == 1 -> emptyList()
-    else -> fullPath.dropLast(1)
-  }
-
-internal fun computeValueAnchorPath(fullPath: List<String>): List<String> =
-  if (fullPath.size <= 1) emptyList() else fullPath.dropLast(1)
-
-internal fun List<String>.startsWithPath(prefix: List<String>): Boolean =
-  size >= prefix.size && take(prefix.size) == prefix

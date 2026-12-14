@@ -222,18 +222,19 @@ internal val QuestionnaireResponse.launchTimestamp: DateTime?
  * The nested items are moved, not copied, so that expressions see each of them once.
  */
 internal fun QuestionnaireResponse.Item.splitByAnswer(): List<QuestionnaireResponse.Item> =
-  answer.map { answer ->
+  answer.map { singleAnswer ->
     toBuilder()
       .apply {
-        this.answer = mutableListOf(answer.toBuilder().apply { item = mutableListOf() })
-        item = answer.item.map { it.toBuilder() }.toMutableList()
+        answer = mutableListOf(singleAnswer.toBuilder().apply { item = mutableListOf() })
+        item = singleAnswer.item.map { it.toBuilder() }.toMutableList()
       }
       .build()
   }
 
 /**
- * The child items of a question's response item: those nested under its answers, where R4 puts
- * them, else any stored directly on the item.
+ * The child items of a question's response item. A question's child items belong under its answers
+ * (`answer.item`); a group's are directly in `item`. Those directly in `item` are returned only
+ * when no answer has any, for a response that puts a question's child items there anyway.
  */
 internal fun QuestionnaireResponse.Item.itemsUnderAnswers(): List<QuestionnaireResponse.Item> =
   answer.flatMap { it.item }.ifEmpty { item }

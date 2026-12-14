@@ -15,11 +15,12 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
+import dev.ohs.fhir.datacapture.extensions.isGroup
 import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
 import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
-import dev.ohs.fhir.datacapture.fhirpath.QUESTIONNAIRE_RESPONSE_VARIABLE
+import dev.ohs.fhir.datacapture.fhirpath.putExtractionVariables
 import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -106,13 +107,7 @@ internal fun TemplateEvaluationScope.fhirPathEvaluationContext(): Any =
 /** Builds the FHIRPath variable map exposed to template extraction expressions. */
 internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = buildMap {
   putAll(variables)
-  put(QUESTIONNAIRE_RESPONSE_VARIABLE, questionnaireResponse)
-  put("questionnaire", questionnaire)
-  questionnaireItem?.let {
-    // SDC names the variable `%qitem`; `%qItem` is this library's earlier spelling.
-    put("qitem", it)
-    put("qItem", it)
-  }
+  putExtractionVariables(questionnaire, questionnaireResponse, questionnaireItem)
 }
 
 /**
@@ -129,38 +124,41 @@ internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<
     variables = fhirPathVariables(),
   )
 
-/** A single logical occurrence of a questionnaire item for extraction purposes. */
-internal data class ItemExtractionContext(
+/**
+ * One occurrence of a Questionnaire item that template extraction extracts once: [baseContext] is
+ * what its expressions are evaluated against, and [childResponseItems] the response items of its
+ * child items.
+ */
+internal data class ItemOccurrence(
   val baseContext: QuestionnaireResponse.Item,
   val childResponseItems: List<QuestionnaireResponse.Item>,
 )
 
 /**
- * Normalizes a questionnaire item into the logical extraction units defined by SDC, one per
- * matching response item in the standard QuestionnaireResponse shape.
+ * Splits this item's [matchingResponseItems], in the standard QuestionnaireResponse shape, into the
+ * occurrences SDC extracts once each.
  *
- * Each group response item (a repetition of a repeating group) is one context with its child items.
- * A repeating question gives one synthetic context per answer, so item-level templates "extract
- * once per answer". Other questions keep their child items under their answers, as R4 nests them.
+ * Each group response item (a repetition of a repeating group) is one occurrence with its child
+ * items. A repeating question gives one occurrence per answer, a copy of its response item that
+ * holds only that answer, so item-level templates "extract once per answer". Another question is
+ * one occurrence, whose child items are those nested under its answers.
  */
-internal fun Questionnaire.Item.toExtractionContexts(
+internal fun Questionnaire.Item.toOccurrences(
   matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemExtractionContext> =
+): List<ItemOccurrence> =
   matchingResponseItems.flatMap { responseItem ->
     when {
-      type.value == Questionnaire.QuestionnaireItemType.Group ->
-        listOf(
-          ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-        )
+      isGroup ->
+        listOf(ItemOccurrence(baseContext = responseItem, childResponseItems = responseItem.item))
 
       repeats?.value == true ->
         responseItem.splitByAnswer().map { answerItem ->
-          ItemExtractionContext(baseContext = answerItem, childResponseItems = answerItem.item)
+          ItemOccurrence(baseContext = answerItem, childResponseItems = answerItem.item)
         }
 
       else ->
         listOf(
-          ItemExtractionContext(
+          ItemOccurrence(
             baseContext = responseItem,
             childResponseItems = responseItem.itemsUnderAnswers(),
           )

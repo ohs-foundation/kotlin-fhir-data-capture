@@ -36,8 +36,12 @@ class FhirElementTreeTest {
 
   @Test
   fun childCreatesNewElementForListField() {
-    patient.child(patient.field("name")).let { it.write(it.field("family"), listOf("Doe")) }
-    patient.child(patient.field("name")).let { it.write(it.field("family"), listOf("Roe")) }
+    patient.appendOrGetChild(patient.field("name")).let {
+      it.write(it.field("family"), listOf("Doe"))
+    }
+    patient.appendOrGetChild(patient.field("name")).let {
+      it.write(it.field("family"), listOf("Roe"))
+    }
 
     assertEquals(
       listOf("Doe", "Roe"),
@@ -47,10 +51,10 @@ class FhirElementTreeTest {
 
   @Test
   fun childReusesSingleField() {
-    patient.child(patient.field("maritalStatus")).let {
+    patient.appendOrGetChild(patient.field("maritalStatus")).let {
       it.write(it.field("text"), listOf("Married"))
     }
-    patient.child(patient.field("maritalStatus")).let {
+    patient.appendOrGetChild(patient.field("maritalStatus")).let {
       it.write(it.field("coding"), listOf(dev.ohs.fhir.model.r4.Coding(code = Code(value = "M"))))
     }
 
@@ -61,7 +65,7 @@ class FhirElementTreeTest {
 
   @Test
   fun writeAppendsToListAndReplacesSingle() {
-    val name = patient.child(patient.field("name"))
+    val name = patient.appendOrGetChild(patient.field("name"))
     name.write(name.field("given"), listOf("Ann"))
     name.write(name.field("given"), listOf("Bea", "Cy"))
     name.write(name.field("family"), listOf("Doe"))
@@ -88,9 +92,9 @@ class FhirElementTreeTest {
 
   @Test
   fun mergeAddsComplexValueFields() {
-    val identifier = patient.child(patient.field("identifier"))
+    val identifier = patient.appendOrGetChild(patient.field("identifier"))
     identifier.write(identifier.field("value"), listOf("123"))
-    identifier.merge(Identifier(system = Uri(value = "https://ohs.dev/mrn")))
+    identifier.mergeValue(Identifier(system = Uri(value = "https://ohs.dev/mrn")))
 
     val decoded = decode<Patient>(patient, "Patient").identifier.single()
     assertEquals("https://ohs.dev/mrn" to "123", decoded.system?.value to decoded.value?.value)

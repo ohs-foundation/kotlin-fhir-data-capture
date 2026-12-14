@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
+import dev.ohs.fhir.datacapture.extraction.canonicalUrl
 import dev.ohs.fhir.datacapture.extraction.tree.FhirElementNode
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,14 +23,21 @@ import kotlinx.serialization.json.JsonPrimitive
 private const val CORE_STRUCTURE_DEFINITION_BASE = "http://hl7.org/fhir/StructureDefinition/"
 
 /**
- * The resource type extracted for [definitionCanonical]: the core resource type it names, else the
- * single resource type that the scope's `item.definition` and `definitionExtractValue` paths
- * ([rootDirectives] and those under [scopePairs]) use for it, else [resolveProfileResourceType].
+ * The resource type to extract for [definitionCanonical], in this order:
+ * 1. the core resource type the canonical names, e.g. `Patient` for
+ *    `http://hl7.org/fhir/StructureDefinition/Patient`;
+ * 2. for a profile, the resource type that the element ids of its definitions start with: those of
+ *    [questionnaireExtractValues], and the `item.definition` and `definitionExtractValue`
+ *    definitions in and below [scopeItems], e.g. `Patient` for `<profile>#Patient.name.family`;
+ * 3. what [resolveProfileResourceType] returns for the canonical.
+ *
+ * @throws IllegalStateException if those definitions name several resource types, or none of the
+ *   three gives one
  */
-internal fun inferResourceType(
+internal fun resolveResourceType(
   definitionCanonical: String,
-  rootDirectives: List<DefinitionExtractValueConfig>,
-  scopePairs: List<QuestionnaireItemResponsePair>,
+  questionnaireExtractValues: List<DefinitionExtractValue>,
+  scopeItems: List<ItemInstance>,
   resolveProfileResourceType: ((String) -> String?)?,
 ): String {
   val coreCandidate = definitionCanonical.canonicalUrl.substringAfterLast("/")
@@ -38,9 +46,9 @@ internal fun inferResourceType(
   }
 
   val hintedResourceTypes =
-    (rootDirectives.asSequence().mapNotNull { it.definitionFor(definitionCanonical) } +
-        scopePairs.asSequence().flatMap { it.resourceTypeHintsRecursively(definitionCanonical) })
-      .map(DefinitionPath::resourceType)
+    (questionnaireExtractValues.asSequence().mapNotNull { it.definitionFor(definitionCanonical) } +
+        scopeItems.asSequence().flatMap { it.resourceTypeHintsRecursively(definitionCanonical) })
+      .map(ParsedDefinition::resourceType)
       .distinct()
       .toList()
 
@@ -67,26 +75,33 @@ internal fun inferResourceType(
   )
 }
 
-private fun QuestionnaireItemResponsePair.resourceTypeHintsRecursively(
+private fun ItemInstance.resourceTypeHintsRecursively(
   canonical: String
-): Sequence<DefinitionPath> = sequence {
-  definitionPathFor(canonical)?.let { yield(it) }
+): Sequence<ParsedDefinition> = sequence {
+  definitionFor(canonical)?.let { yield(it) }
   yieldAll(definitionExtractValues.mapNotNull { it.definitionFor(canonical) })
-  scopeInstances.forEach { instance ->
+  answerInstancesOrSelf.forEach { instance ->
     instance.children.forEach { child -> yieldAll(child.resourceTypeHintsRecursively(canonical)) }
   }
 }
 
+/**
+ * The serial descriptor of [resourceType], which [resolveResourceType] has checked is supported.
+ */
 internal fun resourceDescriptor(resourceType: String): SerialDescriptor =
-  DefinitionExtractResourceRegistry.descriptorFor(resourceType)
+  ResourceDescriptors.descriptorFor(resourceType)
     ?: error(
       "Definition-based extraction could not resolve a descriptor for resource type: $resourceType."
     )
 
 private fun isSupportedResourceType(resourceType: String): Boolean =
-  resourceType in DefinitionExtractResourceRegistry.supportedResourceTypes
+  resourceType in ResourceDescriptors.supportedResourceTypes
 
-internal fun addProfileIfNeeded(
+/**
+ * Adds [definitionCanonical] to the resource's `meta.profile`, unless it is the core
+ * StructureDefinition of [resourceType] or a `definitionExtractValue` already wrote it there.
+ */
+internal fun addProfileUnlessCoreResource(
   resourceNode: FhirElementNode,
   definitionCanonical: String,
   resourceType: String,
@@ -94,7 +109,7 @@ internal fun addProfileIfNeeded(
   if (definitionCanonical.canonicalUrl == "$CORE_STRUCTURE_DEFINITION_BASE$resourceType") {
     return
   }
-  val meta = resourceNode.child(resourceNode.field("meta"))
+  val meta = resourceNode.appendOrGetChild(resourceNode.field("meta"))
   val profiles = meta.field("profile")
   // A `definitionExtractValue` may already have written the profile to `meta.profile`.
   if (JsonPrimitive(definitionCanonical) !in meta.valuesOf(profiles)) {

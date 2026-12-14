@@ -363,8 +363,8 @@ for the full model, including cross-resource references via `sdc-questionnaire-e
     answer for a repeating question, and once otherwise.
   - An item-level resource is not extracted when the item has no answers, or when its only
     answers belong to a nested `definitionExtract` for another resource.
-  - The `fullUrl`, `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifNoneExist` directives are
-    FHIRPath expressions.
+  - Its `fullUrl`, `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifNoneExist` sub-extensions
+    are FHIRPath expressions.
   - When the canonical is a profile, it is added to `meta.profile`.
 - **`Questionnaire.item.definition`**: writes the item's answers into the element it names, for
   example `http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family`.
@@ -414,6 +414,8 @@ if (DefinitionExtractionEngine.canExtract(questionnaire)) {
 - Profile StructureDefinitions are not read. Fixed values, pattern values, and slices defined by
   a profile are not applied. An item or value mapped to an extension slice, such as
   `Patient.extension:birthPlace`, is omitted.
+- The deprecated `sdc-questionnaire-itemExtractionContext` extension is not supported. Use
+  `definitionExtract` instead.
 
 **Errors**
 

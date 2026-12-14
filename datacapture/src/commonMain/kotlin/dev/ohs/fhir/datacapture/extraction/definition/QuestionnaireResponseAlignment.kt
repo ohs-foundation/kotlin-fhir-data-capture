@@ -16,76 +16,71 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
-import dev.ohs.fhir.datacapture.extensions.generateAllocatedFullUrl
+import dev.ohs.fhir.datacapture.extensions.isGroup
 import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
 import dev.ohs.fhir.datacapture.extensions.splitByAnswer
+import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
 /**
- * Aligns Questionnaire items with their QuestionnaireResponse counterparts before extraction.
+ * Matches [questionnaireItems] with [responseItems] by `linkId`, recursively, into the item
+ * instances that extraction walks. SDC walks the Questionnaire's structure and reads the answers
+ * from the QuestionnaireResponse.
  *
- * The definition-based spec expects traversal to follow the Questionnaire structure from the root
- * through each item. Repeating groups are split into one pair per repetition and repeating
- * questions into one instance per answer, so each can establish its own extraction scope,
- * collection/backbone anchor and `extractAllocateId` ids. [responseItems] are in the standard
- * QuestionnaireResponse shape, where each repetition of a repeating group is its own item.
+ * Each repetition of a repeating group becomes its own instance, and a repeating question gets one
+ * instance per answer, see [ItemInstance]. Each instance then extracts its own resources, writes
+ * into its own list element, and allocates its own `extractAllocateId` ids. [responseItems] are in
+ * the standard QuestionnaireResponse shape, where each repetition of a repeating group is its own
+ * item.
  */
 internal fun alignQuestionnaireItemsWithResponseItems(
   questionnaireItems: List<Questionnaire.Item>,
   responseItems: List<QuestionnaireResponse.Item>,
-): List<QuestionnaireItemResponsePair> {
+): List<ItemInstance> {
   val responseItemsByLinkId = responseItems.groupBy { it.linkId.value.orEmpty() }
   return questionnaireItems.flatMap { questionnaireItem ->
     val matchingResponseItems =
       responseItemsByLinkId[questionnaireItem.linkId.value.orEmpty()].orEmpty()
     when {
       // Each repetition of a repeating group is already its own response item.
-      questionnaireItem.isGroup() ->
+      questionnaireItem.isGroup ->
         matchingResponseItems.map { responseItem ->
-          instancePair(questionnaireItem, responseItem, responseItem.item)
+          itemInstance(questionnaireItem, responseItem, responseItem.item)
         }
 
       questionnaireItem.repeats?.value == true ->
         matchingResponseItems.map { responseItem ->
-          QuestionnaireItemResponsePair(
+          ItemInstance(
             questionnaireItem = questionnaireItem,
             responseItem = responseItem,
             children = emptyList(),
             answerInstances =
               responseItem.splitByAnswer().map { answerItem ->
-                instancePair(questionnaireItem, answerItem, answerItem.item)
+                itemInstance(questionnaireItem, answerItem, answerItem.item)
               },
-            allocatedIds = emptyMap(),
+            allocateIds = emptyMap(),
           )
         }
 
       else ->
         matchingResponseItems.map { responseItem ->
-          instancePair(questionnaireItem, responseItem, responseItem.itemsUnderAnswers())
+          itemInstance(questionnaireItem, responseItem, responseItem.itemsUnderAnswers())
         }
     }
   }
 }
 
-/** A pair for one item instance, with its children aligned and its own `extractAllocateId` ids. */
-private fun instancePair(
+/** One item instance, with its children matched and its own `extractAllocateId` ids. */
+private fun itemInstance(
   questionnaireItem: Questionnaire.Item,
   responseItem: QuestionnaireResponse.Item,
   childResponseItems: List<QuestionnaireResponse.Item>,
 ) =
-  QuestionnaireItemResponsePair(
+  ItemInstance(
     questionnaireItem = questionnaireItem,
     responseItem = responseItem,
     children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, childResponseItems),
     answerInstances = emptyList(),
-    allocatedIds =
-      questionnaireItem.allocateIdVariableNames.associateWith { generateAllocatedFullUrl() },
+    allocateIds = questionnaireItem.allocateIdVariableNames.associateWith { newUuidUrn() },
   )
-
-internal fun Questionnaire.Item.isGroup(): Boolean =
-  type.value == Questionnaire.QuestionnaireItemType.Group
-
-internal fun Questionnaire.Item.hasDefinitionExtractRecursively(): Boolean =
-  extension.any { it.url == EXTENSION_DEFINITION_EXTRACT_URL } ||
-    item.any { it.hasDefinitionExtractRecursively() }
