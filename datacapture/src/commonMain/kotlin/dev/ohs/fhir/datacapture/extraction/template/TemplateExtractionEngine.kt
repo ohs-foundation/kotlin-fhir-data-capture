@@ -16,7 +16,6 @@
 package dev.ohs.fhir.datacapture.extraction.template
 
 import co.touchlab.kermit.Logger
-import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.findContainedBundle
 import dev.ohs.fhir.datacapture.extensions.findContainedResource
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
@@ -25,11 +24,12 @@ import dev.ohs.fhir.datacapture.extraction.DataExtractionException
 import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
 import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
 import dev.ohs.fhir.datacapture.extraction.OmittedCondition
+import dev.ohs.fhir.datacapture.extraction.allocateIds
 import dev.ohs.fhir.datacapture.extraction.evaluateEntryString
 import dev.ohs.fhir.datacapture.extraction.evaluateFullUrl
-import dev.ohs.fhir.datacapture.extraction.newUuidUrn
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.datacapture.extraction.toBundleEntry
+import dev.ohs.fhir.datacapture.extraction.toOccurrences
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -114,7 +114,7 @@ object TemplateExtractionEngine {
 
     val omittedConditions = mutableListOf<OmittedCondition>()
     try {
-      val rootVariables = allocateIdVariables(questionnaire.allocateIdVariableNames)
+      val rootVariables = questionnaire.allocateIds()
       val questionnaireContext =
         TemplateEvaluationScope(
           questionnaire = questionnaire,
@@ -187,8 +187,7 @@ object TemplateExtractionEngine {
       if (matchingResponseItems.isEmpty()) return@flatMap emptyList()
 
       questionnaireItem.toOccurrences(matchingResponseItems).flatMap { occurrence ->
-        val currentVariables =
-          inheritedVariables + allocateIdVariables(questionnaireItem.allocateIdVariableNames)
+        val currentVariables = inheritedVariables + questionnaireItem.allocateIds()
         val scope =
           TemplateEvaluationScope(
             questionnaire = questionnaire,
@@ -353,9 +352,6 @@ object TemplateExtractionEngine {
 
   private fun evaluateExpression(expression: String, scope: TemplateEvaluationScope): List<Any> =
     scope.evaluateFhirPath(expression)
-
-  private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =
-    variableNames.associateWith { newUuidUrn() }
 }
 
 /** Returns `true` when this questionnaire item subtree declares template extraction anywhere. */

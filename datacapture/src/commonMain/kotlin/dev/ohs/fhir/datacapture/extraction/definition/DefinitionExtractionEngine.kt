@@ -16,10 +16,9 @@
 package dev.ohs.fhir.datacapture.extraction.definition
 
 import co.touchlab.kermit.Logger
-import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.hasDefinitionExtractRecursively
 import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
-import dev.ohs.fhir.datacapture.extraction.newUuidUrn
+import dev.ohs.fhir.datacapture.extraction.allocateIds
 import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
@@ -88,8 +87,7 @@ object DefinitionExtractionEngine {
 
     val topLevelItems =
       alignQuestionnaireItemsWithResponseItems(questionnaire.item, questionnaireResponse.item)
-    val questionnaireAllocateIds =
-      questionnaire.allocateIdVariableNames.associateWith { newUuidUrn() }
+    val questionnaireAllocateIds = questionnaire.allocateIds()
     val extraction = ExtractionRun(questionnaire, questionnaireResponse, resolveProfileResourceType)
     val questionnaireContext =
       ExpressionContext(

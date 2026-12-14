@@ -15,6 +15,8 @@
  */
 package dev.ohs.fhir.datacapture.extraction
 
+import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
+import dev.ohs.fhir.model.r4.Questionnaire
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -24,3 +26,18 @@ import kotlin.uuid.Uuid
  * resources in the same Bundle can refer to each other before the server assigns ids.
  */
 @OptIn(ExperimentalUuidApi::class) internal fun newUuidUrn(): String = "urn:uuid:${Uuid.random()}"
+
+/**
+ * A new [newUuidUrn] for each `extractAllocateId` variable declared on the Questionnaire, by
+ * variable name. Allocated once per extraction.
+ */
+internal fun Questionnaire.allocateIds(): Map<String, String> =
+  allocateIdVariableNames.associateWith { newUuidUrn() }
+
+/**
+ * A new [newUuidUrn] for each `extractAllocateId` variable declared on this item, by variable name.
+ * Allocated once per item instance: per repetition of a repeating group, per answer of a repeating
+ * question.
+ */
+internal fun Questionnaire.Item.allocateIds(): Map<String, String> =
+  allocateIdVariableNames.associateWith { newUuidUrn() }

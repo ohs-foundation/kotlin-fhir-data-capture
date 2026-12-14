@@ -15,10 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extensions.isGroup
-import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
-import dev.ohs.fhir.datacapture.extensions.splitByAnswer
 import dev.ohs.fhir.datacapture.extraction.EntryExpressions
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.datacapture.fhirpath.putExtractionVariables
@@ -117,45 +114,3 @@ internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<
     resource = fhirPathEvaluationContext(),
     variables = fhirPathVariables(),
   )
-
-/**
- * One occurrence of a Questionnaire item that template extraction extracts once: [baseContext] is
- * what its expressions are evaluated against, and [childResponseItems] the response items of its
- * child items.
- */
-internal data class ItemOccurrence(
-  val baseContext: QuestionnaireResponse.Item,
-  val childResponseItems: List<QuestionnaireResponse.Item>,
-)
-
-/**
- * Splits this item's [matchingResponseItems], in the standard QuestionnaireResponse shape, into the
- * occurrences SDC extracts once each.
- *
- * Each group response item (a repetition of a repeating group) is one occurrence with its child
- * items. A repeating question gives one occurrence per answer, a copy of its response item that
- * holds only that answer, so item-level templates "extract once per answer". Another question is
- * one occurrence, whose child items are those nested under its answers.
- */
-internal fun Questionnaire.Item.toOccurrences(
-  matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemOccurrence> =
-  matchingResponseItems.flatMap { responseItem ->
-    when {
-      isGroup ->
-        listOf(ItemOccurrence(baseContext = responseItem, childResponseItems = responseItem.item))
-
-      repeats?.value == true ->
-        responseItem.splitByAnswer().map { answerItem ->
-          ItemOccurrence(baseContext = answerItem, childResponseItems = answerItem.item)
-        }
-
-      else ->
-        listOf(
-          ItemOccurrence(
-            baseContext = responseItem,
-            childResponseItems = responseItem.itemsUnderAnswers(),
-          )
-        )
-    }
-  }

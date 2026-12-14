@@ -15,11 +15,10 @@
  */
 package dev.ohs.fhir.datacapture.extraction.definition
 
-import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
 import dev.ohs.fhir.datacapture.extensions.isGroup
-import dev.ohs.fhir.datacapture.extensions.itemsUnderAnswers
-import dev.ohs.fhir.datacapture.extensions.splitByAnswer
-import dev.ohs.fhir.datacapture.extraction.newUuidUrn
+import dev.ohs.fhir.datacapture.extraction.ItemOccurrence
+import dev.ohs.fhir.datacapture.extraction.allocateIds
+import dev.ohs.fhir.datacapture.extraction.toOccurrences
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 
@@ -28,59 +27,52 @@ import dev.ohs.fhir.model.r4.QuestionnaireResponse
  * instances that extraction walks. SDC walks the Questionnaire's structure and reads the answers
  * from the QuestionnaireResponse.
  *
- * Each repetition of a repeating group becomes its own instance, and a repeating question gets one
- * instance per answer, see [ItemInstance]. Each instance then extracts its own resources, writes
- * into its own list element, and allocates its own `extractAllocateId` ids. [responseItems] are in
- * the standard QuestionnaireResponse shape, where each repetition of a repeating group is its own
- * item.
+ * Each occurrence of an item (see [toOccurrences]) becomes its own instance: one per repetition of
+ * a repeating group, and one per answer of a repeating question. Each instance then extracts its
+ * own resources, writes into its own list element, and allocates its own `extractAllocateId` ids. A
+ * repeating question also gets one instance per response item that holds its per-answer instances,
+ * see [ItemInstance.answerInstances].
  */
 internal fun alignQuestionnaireItemsWithResponseItems(
   questionnaireItems: List<Questionnaire.Item>,
   responseItems: List<QuestionnaireResponse.Item>,
 ): List<ItemInstance> {
-  val responseItemsByLinkId = responseItems.groupBy { it.linkId.value.orEmpty() }
+  val responseItemsByLinkId = responseItems.groupBy { it.linkId.value }
   return questionnaireItems.flatMap { questionnaireItem ->
-    val matchingResponseItems =
-      responseItemsByLinkId[questionnaireItem.linkId.value.orEmpty()].orEmpty()
-    when {
-      // Each repetition of a repeating group is already its own response item.
-      questionnaireItem.isGroup ->
-        matchingResponseItems.map { responseItem ->
-          itemInstance(questionnaireItem, responseItem, responseItem.item)
+    responseItemsByLinkId[questionnaireItem.linkId.value].orEmpty().flatMap { responseItem ->
+      val instances =
+        questionnaireItem.toOccurrences(listOf(responseItem)).map {
+          itemInstance(questionnaireItem, it)
         }
-
-      questionnaireItem.repeats?.value == true ->
-        matchingResponseItems.map { responseItem ->
+      if (!questionnaireItem.isGroup && questionnaireItem.repeats?.value == true) {
+        listOf(
           ItemInstance(
             questionnaireItem = questionnaireItem,
             responseItem = responseItem,
             children = emptyList(),
-            answerInstances =
-              responseItem.splitByAnswer().map { answerItem ->
-                itemInstance(questionnaireItem, answerItem, answerItem.item)
-              },
+            answerInstances = instances,
             allocateIds = emptyMap(),
           )
-        }
-
-      else ->
-        matchingResponseItems.map { responseItem ->
-          itemInstance(questionnaireItem, responseItem, responseItem.itemsUnderAnswers())
-        }
+        )
+      } else {
+        instances
+      }
     }
   }
 }
 
-/** One item instance, with its children matched and its own `extractAllocateId` ids. */
-private fun itemInstance(
-  questionnaireItem: Questionnaire.Item,
-  responseItem: QuestionnaireResponse.Item,
-  childResponseItems: List<QuestionnaireResponse.Item>,
-) =
+/**
+ * The instance of one [occurrence], with its children matched and its own `extractAllocateId` ids.
+ */
+private fun itemInstance(questionnaireItem: Questionnaire.Item, occurrence: ItemOccurrence) =
   ItemInstance(
     questionnaireItem = questionnaireItem,
-    responseItem = responseItem,
-    children = alignQuestionnaireItemsWithResponseItems(questionnaireItem.item, childResponseItems),
+    responseItem = occurrence.baseContext,
+    children =
+      alignQuestionnaireItemsWithResponseItems(
+        questionnaireItem.item,
+        occurrence.childResponseItems,
+      ),
     answerInstances = emptyList(),
-    allocateIds = questionnaireItem.allocateIdVariableNames.associateWith { newUuidUrn() },
+    allocateIds = questionnaireItem.allocateIds(),
   )
