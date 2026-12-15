@@ -238,17 +238,49 @@ Questionnaire(
 ### Adding the signature pad
 
 `contrib/widgets` holds light widgets whose item control codes HL7 does not define. It has one
-widget so far, a pad to draw a signature on. It replaces the file picker for `attachment` items with
-the `signature` item control code from Aidbox (`http://aidbox.io/questionnaire-itemControl`).
+widget so far, a pad to draw a signature on. It needs no permissions or platform setup. Add it next
+to the core library, with the same version:
 
 ```kotlin
 implementation("dev.ohs.fhir:fhir-data-capture-contrib-widgets:<version>")
 ```
 
-Register `SignatureItemViewFactoryMatcher` the same way as the barcode matcher above.
+In the questionnaire, use an `attachment` item with the `signature` item control code from Aidbox:
 
-The drawing is the answer to the item, saved as an `Attachment` with a PNG image. The widget does not
-record who signed, and it does not support the `questionnaire-signatureRequired` extension.
+```json
+{
+  "linkId": "signature",
+  "type": "attachment",
+  "text": "Signature of the patient",
+  "required": true,
+  "extension": [
+    {
+      "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-itemControl",
+      "valueCodeableConcept": {
+        "coding": [
+          {
+            "system": "http://aidbox.io/questionnaire-itemControl",
+            "code": "signature"
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Then register `SignatureItemViewFactoryMatcher` the same way as the barcode matcher above. Without
+it, the item shows the file picker.
+
+The answer is an `Attachment` with the drawing as a PNG image in `data`, `image/png` as the
+`contentType`, `Signature` as the `title`, and the time it was saved as `creation`. It is saved each
+time the finger lifts. Done only locks the pad, and a saved signature opens locked.
+
+- `required` and `readOnly` work as for other items.
+- Do not set `repeats`. The pad keeps one signature, and saving it replaces all answers to the item.
+- The `mimeType` and `maxSize` extensions have no effect on the pad.
+- The widget does not record who signed, and it does not support the
+  `questionnaire-signatureRequired` extension.
 
 ### Validating a QuestionnaireResponse
 
