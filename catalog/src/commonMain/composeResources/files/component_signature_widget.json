@@ -1,0 +1,26 @@
+{
+  "resourceType": "Questionnaire",
+  "status": "active",
+  "language": "en",
+  "item": [
+    {
+      "linkId": "signature",
+      "type": "attachment",
+      "text": "Signature of the patient",
+      "required": true,
+      "extension": [
+        {
+          "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-itemControl",
+          "valueCodeableConcept": {
+            "coding": [
+              {
+                "system": "http://aidbox.io/questionnaire-itemControl",
+                "code": "signature"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

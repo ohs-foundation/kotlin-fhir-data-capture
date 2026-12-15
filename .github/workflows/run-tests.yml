@@ -22,19 +22,19 @@ jobs:
       matrix:
         include:
           # xvfb is required for Compose Multiplatform desktop/JVM UI tests running in a headless CI environment.
-          - target: ":datacapture:jvmTest :contrib:barcode:jvmTest"
+          - target: ":datacapture:jvmTest :contrib:barcode:jvmTest :contrib:widgets:jvmTest"
             name: JVM
             os: ubuntu-latest
             xvfb: true
-          - target: ":datacapture:wasmJsBrowserTest :contrib:barcode:wasmJsBrowserTest"
+          - target: ":datacapture:wasmJsBrowserTest :contrib:barcode:wasmJsBrowserTest :contrib:widgets:wasmJsBrowserTest"
             name: Wasm
             os: ubuntu-latest
             xvfb: false
-          - target: ":datacapture:jsBrowserTest :contrib:barcode:jsBrowserTest"
+          - target: ":datacapture:jsBrowserTest :contrib:barcode:jsBrowserTest :contrib:widgets:jsBrowserTest"
             name: JS
             os: ubuntu-latest
             xvfb: false
-          - target: ":datacapture:iosSimulatorArm64Test :contrib:barcode:iosSimulatorArm64Test"
+          - target: ":datacapture:iosSimulatorArm64Test :contrib:barcode:iosSimulatorArm64Test :contrib:widgets:iosSimulatorArm64Test"
             name: iOS Simulator
             os: macos-latest
             xvfb: false
@@ -210,7 +210,8 @@ jobs:
           disable-animations: true
           script: >-
             ./gradlew :datacapture:connectedAndroidDeviceTest
-            :contrib:barcode:connectedAndroidDeviceTest --stacktrace
+            :contrib:barcode:connectedAndroidDeviceTest
+            :contrib:widgets:connectedAndroidDeviceTest --stacktrace
             --no-daemon --no-parallel --no-configuration-cache --build-cache
             -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
             -Dorg.gradle.workers.max=1 -Dkotlin.daemon.enabled=false

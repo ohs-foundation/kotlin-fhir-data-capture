@@ -235,6 +235,21 @@ Questionnaire(
 - **iOS**: the app must set `NSCameraUsageDescription` in its `Info.plist`.
 - **JVM**: the scanner brings in OpenCV's native libraries for every desktop platform, about 400 MB.
 
+### Adding the signature pad
+
+`contrib/widgets` holds light widgets whose item control codes HL7 does not define. It has one
+widget so far, a pad to draw a signature on. It replaces the file picker for `attachment` items with
+the `signature` item control code from Aidbox (`http://aidbox.io/questionnaire-itemControl`).
+
+```kotlin
+implementation("dev.ohs.fhir:fhir-data-capture-contrib-widgets:<version>")
+```
+
+Register `SignatureItemViewFactoryMatcher` the same way as the barcode matcher above.
+
+The drawing is the answer to the item, saved as an `Attachment` with a PNG image. The widget does not
+record who signed, and it does not support the `questionnaire-signatureRequired` extension.
+
 ### Validating a QuestionnaireResponse
 
 The `Questionnaire` composable validates answers as the user fills the form and on submit. To
@@ -402,7 +417,7 @@ CI task:
 | **iOS Release Framework** | `:datacapture:linkReleaseFrameworkIosArm64` | `macos-latest`  | N/A                     | Build-only regression check (no test source sets) guarding against the Kotlin/Native LTO OOM in [#35](https://github.com/ohs-foundation/kotlin-fhir-data-capture/issues/35) |
 
 The JVM, Wasm, JS, Android, and iOS Simulator jobs also run the same test task for
-`:contrib:barcode`.
+`:contrib:barcode` and `:contrib:widgets`.
 
 #### Running tests locally
 
