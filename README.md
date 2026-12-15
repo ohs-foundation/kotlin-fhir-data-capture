@@ -78,8 +78,9 @@ The library also supports the following
 
 ## Catalog app
 
-The `catalog` module is a multiplatform demo application. To run the iOS variant see
-[catalog-iosApp/README.md](catalog-iosApp/README.md).
+The `catalog` folder holds the multiplatform demo application: `shared` (common UI), `androidApp` and
+`iosApp`. To run the iOS variant see
+[catalog/iosApp/README.md](catalog/iosApp/README.md).
 
 ## User guide
 
