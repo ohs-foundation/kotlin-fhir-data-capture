@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="signature_pad">Signature pad</string>
+    <string name="clear">Clear</string>
+    <string name="done">Done</string>
+    <string name="edit">Edit</string>
+</resources>
