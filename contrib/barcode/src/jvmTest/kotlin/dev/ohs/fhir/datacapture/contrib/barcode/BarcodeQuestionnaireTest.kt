@@ -15,15 +15,25 @@
  */
 package dev.ohs.fhir.datacapture.contrib.barcode
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.waitUntilExactlyOneExists
 import dev.ohs.fhir.datacapture.Questionnaire
+import dev.ohs.fhir.datacapture.QuestionnaireItemViewFactoryMatcher
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewFactoryMatchersProvider
+import dev.ohs.fhir.datacapture.views.QuestionnaireViewItem
+import dev.ohs.fhir.datacapture.views.factories.QuestionnaireItemViewFactory
 import kotlin.test.Test
+import org.ncgroup.kscan.Barcode
+import org.ncgroup.kscan.BarcodeFormat
+import org.ncgroup.kscan.BarcodeResult
 
 /** Renders the widget through the public API, the way an app that depends on this module does. */
 @OptIn(ExperimentalTestApi::class)
@@ -57,7 +67,74 @@ class BarcodeQuestionnaireTest {
     onNodeWithText("SCAN BARCODE").assertDoesNotExist()
   }
 
+  /**
+   * The view model changes the list of answers in place, so the widget gets the same list instance
+   * before and after a scan.
+   */
+  @Test
+  fun scanAndRescan_shouldShowLatestBarcode() = runComposeUiTest {
+    val camera = FakeCameraFactory("12345")
+    setContent {
+      Questionnaire(
+        questionnaireJson = BARCODE_QUESTIONNAIRE,
+        matchersProvider =
+          object : QuestionnaireItemViewFactoryMatchersProvider {
+            override fun get() = listOf(QuestionnaireItemViewFactoryMatcher(camera) { true })
+          },
+        onSubmit = {},
+        onCancel = {},
+      )
+    }
+    waitUntilExactlyOneExists(hasText("SCAN BARCODE"))
+
+    onNodeWithText("SCAN BARCODE").performClick()
+    waitUntilExactlyOneExists(hasText(CAMERA))
+    onNodeWithText(CAMERA).performClick()
+    waitUntilExactlyOneExists(hasText("12345"))
+
+    camera.barcode = "67890"
+    onNodeWithText("RE-SCAN").performClick()
+    waitUntilExactlyOneExists(hasText(CAMERA))
+    onNodeWithText(CAMERA).performClick()
+    waitUntilExactlyOneExists(hasText("67890"))
+    onNodeWithText("12345").assertDoesNotExist()
+  }
+
+  /** The barcode widget with a button in place of the camera. Clicking it scans [barcode]. */
+  private class FakeCameraFactory(var barcode: String) : QuestionnaireItemViewFactory {
+    private val permissionProvider =
+      object : CameraPermissionProvider {
+        override suspend fun providePermission() = Unit
+
+        override fun openSettings() = Unit
+      }
+
+    @Composable
+    override fun Content(questionnaireViewItem: QuestionnaireViewItem) {
+      BarcodeItemViewFactory.Content(
+        questionnaireViewItem,
+        permissionProvider,
+        cameraPreview = { modifier, onResult ->
+          Button(
+            onClick = {
+              onResult(
+                BarcodeResult.OnSuccess(
+                  Barcode(barcode, BarcodeFormat.FORMAT_QR_CODE, barcode.encodeToByteArray())
+                )
+              )
+            },
+            modifier = modifier,
+          ) {
+            Text(CAMERA)
+          }
+        },
+      )
+    }
+  }
+
   private companion object {
+    const val CAMERA = "fake camera"
+
     val BARCODE_QUESTIONNAIRE =
       """
       {

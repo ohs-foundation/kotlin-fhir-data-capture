@@ -89,10 +89,9 @@ internal object BarcodeItemViewFactory : QuestionnaireItemViewFactory {
     val coroutineScope = rememberCoroutineScope()
     val scanBarcodeText = stringResource(Res.string.scan_barcode)
 
+    // Not remembered: the view model changes the list of answers in place, so it can't be a key.
     val scannedAnswer =
-      remember(questionnaireViewItem.answers) {
-        questionnaireViewItem.answers.singleOrNull()?.value?.asString()?.value?.value
-      }
+      questionnaireViewItem.answers.singleOrNull()?.value?.asString()?.value?.value
     val barcodeText =
       remember(scannedAnswer) {
         if (scannedAnswer.isNullOrBlank()) scanBarcodeText else scannedAnswer
