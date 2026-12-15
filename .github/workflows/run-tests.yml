@@ -22,19 +22,19 @@ jobs:
       matrix:
         include:
           # xvfb is required for Compose Multiplatform desktop/JVM UI tests running in a headless CI environment.
-          - target: ":datacapture:jvmTest"
+          - target: ":datacapture:jvmTest :contrib:barcode:jvmTest"
             name: JVM
             os: ubuntu-latest
             xvfb: true
-          - target: ":datacapture:wasmJsBrowserTest"
+          - target: ":datacapture:wasmJsBrowserTest :contrib:barcode:wasmJsBrowserTest"
             name: Wasm
             os: ubuntu-latest
             xvfb: false
-          - target: ":datacapture:jsBrowserTest"
+          - target: ":datacapture:jsBrowserTest :contrib:barcode:jsBrowserTest"
             name: JS
             os: ubuntu-latest
             xvfb: false
-          - target: ":datacapture:iosSimulatorArm64Test"
+          - target: ":datacapture:iosSimulatorArm64Test :contrib:barcode:iosSimulatorArm64Test"
             name: iOS Simulator
             os: macos-latest
             xvfb: false
@@ -209,7 +209,8 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: >-
-            ./gradlew :datacapture:connectedAndroidDeviceTest --stacktrace
+            ./gradlew :datacapture:connectedAndroidDeviceTest
+            :contrib:barcode:connectedAndroidDeviceTest --stacktrace
             --no-daemon --no-parallel --no-configuration-cache --build-cache
             -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
             -Dorg.gradle.workers.max=1 -Dkotlin.daemon.enabled=false
