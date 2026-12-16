@@ -130,6 +130,27 @@ dependencies {
 }
 ```
 
+#### Android permissions
+
+On Android, the library adds three permissions to the manifest of an app that depends on it:
+
+| Permission | Declared by | Used for |
+|------------|-------------|----------|
+| `android.permission.CAMERA` | the library's manifest | taking a photo for an item of type `attachment` |
+| `android.permission.ACCESS_COARSE_LOCATION` and `android.permission.ACCESS_FINE_LOCATION` | the library's dependency `dev.jordond.compass:geolocation-mobile` | the location widget (`LocationCaptureItemViewFactoryMatcher`), for an item with the item control `location-widget` |
+
+An app whose questionnaires have no such items can remove a permission in its own
+`AndroidManifest.xml`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+</manifest>
+```
+
 ### Working with Questionnaires
 
 Render a questionnaire using the `Questionnaire` composable.
