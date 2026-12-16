@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -42,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.datacapture.views.components.ADD_REPEATED_GROUP_BUTTON_TAG
 import dev.ohs.fhir.datacapture.views.components.DELETE_REPEATED_GROUP_ITEM_BUTTON_TAG
+import dev.ohs.fhir.datacapture.views.components.EDIT_TEXT_FIELD_TEST_TAG
 import dev.ohs.fhir.datacapture.views.components.HINT_HEADER_TAG
 import dev.ohs.fhir.datacapture.views.components.QUESTIONNAIRE_BOTTOM_NAVIGATION_TEST_TAG
 import dev.ohs.fhir.datacapture.views.components.QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG
@@ -50,18 +53,24 @@ import dev.ohs.fhir.datacapture.views.components.REPEATED_GROUP_INSTANCE_HEADER_
 import dev.ohs.fhir.datacapture.views.components.SLIDER_TAG
 import dev.ohs.fhir.datacapture.views.factories.NO_CHOICE_RADIO_BUTTON_TAG
 import dev.ohs.fhir.datacapture.views.factories.YES_CHOICE_RADIO_BUTTON_TAG
+import dev.ohs.fhir.model.r4.Code
+import dev.ohs.fhir.model.r4.Coding
 import dev.ohs.fhir.model.r4.Enumeration
+import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
+import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.terminologies.PublicationStatus
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_pagination_next
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_pagination_previous
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_review
 import kotlin_fhir_data_capture.datacapture.generated.resources.edit_button_text
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
+import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -389,6 +398,78 @@ class UIQuestionnaireTest {
   }
 
   @Test
+  fun submit_shouldReturnTextTypedWithinTextInputDebounce() = runComposeUiTest {
+    val questionnaire =
+      Questionnaire(
+        id = "a-questionnaire",
+        status = Enumeration(value = PublicationStatus.Active),
+        item =
+          listOf(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "a-link-id"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.String),
+            )
+          ),
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(questionnaire, onResponse = { questionnaireResponse = it })
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Amara")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Amara",
+      questionnaireResponse!!.item.single().answer.single().value?.asString()?.value?.value,
+    )
+  }
+
+  @Test
+  fun submit_shouldReturnQuantityTypedWithinTextInputDebounce() = runComposeUiTest {
+    val questionnaire =
+      Questionnaire(
+        id = "a-questionnaire",
+        status = Enumeration(value = PublicationStatus.Active),
+        item =
+          listOf(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "a-link-id"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.Quantity),
+              extension =
+                listOf(
+                  Extension(
+                    url = "http://hl7.org/fhir/StructureDefinition/questionnaire-unitOption",
+                    value =
+                      Extension.Value.Coding(
+                        value =
+                          Coding(code = Code(value = "kg"), display = FhirR4String(value = "kg"))
+                      ),
+                  )
+                ),
+            )
+          ),
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(questionnaire, onResponse = { questionnaireResponse = it })
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("22")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    val quantity = questionnaireResponse!!.item.single().answer.single().value?.asQuantity()?.value
+    assertEquals("22", quantity?.value?.value?.toString())
+    assertEquals("kg", quantity?.code?.value)
+  }
+
+  @Test
   fun shouldHidePreviousButtonOnFirstPage() = runComposeUiTest {
     val questionnaireJson =
       """{
@@ -583,11 +664,13 @@ class UIQuestionnaireTest {
     showReviewPageFirst: Boolean = false,
     showNavigationLongScroll: Boolean = false,
     submitText: String? = null,
+    onResponse: ((QuestionnaireResponse) -> Unit)? = null,
   ) {
     val questionnaireJsonString = fhirJson.encodeToString(questionnaire)
 
     val testLifecycleOwner = TestLifecycleOwner(Lifecycle.State.RESUMED)
     setContent {
+      val coroutineScope = rememberCoroutineScope()
       val viewModelStoreOwner = remember {
         object : ViewModelStoreOwner {
           override val viewModelStore = ViewModelStore()
@@ -607,7 +690,9 @@ class UIQuestionnaireTest {
               showNavigationLongScroll = showNavigationLongScroll,
               submitButtonText = submitText,
             ),
-          onSubmit = { _ -> },
+          onSubmit = { getQuestionnaireResponse ->
+            onResponse?.let { coroutineScope.launch { it(getQuestionnaireResponse()) } }
+          },
           onCancel = {},
         )
       }

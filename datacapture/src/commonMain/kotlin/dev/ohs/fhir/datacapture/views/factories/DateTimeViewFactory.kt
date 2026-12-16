@@ -200,12 +200,10 @@ internal object DateTimeViewFactory : QuestionnaireItemViewFactory {
             val (display, date) = it
             if (date != null) {
               val dateTime = LocalDateTime(date, LocalTime(0, 0))
-              coroutineScope.launch {
-                setQuestionnaireItemViewItemAnswer(questionnaireViewItem, dateTime)
-              }
               questionnaireItemViewItemAnswerLocalDateTime = dateTime
+              setQuestionnaireItemViewItemAnswer(questionnaireViewItem, dateTime)
             } else {
-              coroutineScope.launch { questionnaireViewItem.setDraftAnswer(display) }
+              questionnaireViewItem.setDraftAnswer(display)
             }
           },
         )
