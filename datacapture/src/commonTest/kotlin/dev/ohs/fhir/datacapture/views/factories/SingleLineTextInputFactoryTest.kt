@@ -28,8 +28,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.requestFocus
 import dev.ohs.fhir.datacapture.DataCaptureConfig
 import dev.ohs.fhir.datacapture.LocalDataCaptureConfig
+import dev.ohs.fhir.datacapture.extensions.EXTENSION_ENTRY_FORMAT_URL
 import dev.ohs.fhir.datacapture.extensions.FhirR4Boolean
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.datacapture.runComposeUiTest
@@ -85,6 +87,35 @@ class SingleLineTextInputFactoryTest {
     }
 
     onNodeWithTag(QUESTION_HEADER_TAG).assertTextEquals("Question?")
+  }
+
+  @Test
+  fun shouldShowEntryFormatAsPlaceholder() = runComposeUiTest {
+    setContent {
+      QuestionnaireEditTextSingleLineView(
+        questionnaireViewItem =
+          QuestionnaireViewItem(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "string-item"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.String),
+              extension =
+                listOf(
+                  Extension(
+                    url = EXTENSION_ENTRY_FORMAT_URL,
+                    value = Extension.Value.String(value = FhirR4String(value = "8 digits")),
+                  )
+                ),
+            ),
+            QuestionnaireResponse.Item(linkId = FhirR4String(value = "string-item")),
+            validationResult = NotValidated,
+            answersChangedCallback = { _, _, _, _ -> },
+          )
+      )
+    }
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).requestFocus()
+
+    onNodeWithText("8 digits", useUnmergedTree = true).assertIsDisplayed()
   }
 
   @Test

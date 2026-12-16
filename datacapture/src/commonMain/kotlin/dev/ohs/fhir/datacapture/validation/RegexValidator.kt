@@ -16,16 +16,22 @@
 package dev.ohs.fhir.datacapture.validation
 
 import co.touchlab.kermit.Logger
+import dev.ohs.fhir.datacapture.extensions.entryFormat
+import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
+import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.regex_validation_error_msg
+import kotlin_fhir_data_capture.datacapture.generated.resources.regex_validation_error_msg_with_entry_format
 import org.jetbrains.compose.resources.getString
 
 internal const val REGEX_EXTENSION_URL = "http://hl7.org/fhir/StructureDefinition/regex"
 
 /**
- * A validator to check if the answer matches a given regular expression.
+ * A validator to check if the answer matches a given regular expression. The error message gives
+ * the item's entry format (see https://hl7.org/fhir/R4/extension-entryformat.html) if it has one,
+ * and not the regular expression.
  *
  * <p>Only primitive types permitted in questionnaires response are subjected to this validation.
  * See https://www.hl7.org/fhir/valueset-item-type.html#expansion
@@ -47,10 +53,19 @@ internal object RegexValidator :
           false
         }
       },
-    messageGenerator = { constraintValue: Extension.Value ->
-      getString(
-        Res.string.regex_validation_error_msg,
-        constraintValue.asString()?.value?.value.toString(),
-      )
-    },
-  )
+    messageGenerator = { getString(Res.string.regex_validation_error_msg) },
+  ) {
+  override suspend fun validate(
+    questionnaireItem: Questionnaire.Item,
+    answer: QuestionnaireResponse.Item.Answer,
+    expressionEvaluator: suspend (Expression) -> Any?,
+  ): ConstraintValidator.Result {
+    val result = super.validate(questionnaireItem, answer, expressionEvaluator)
+    val entryFormat = questionnaireItem.entryFormat
+    if (result.isValid || entryFormat.isNullOrBlank()) return result
+    return ConstraintValidator.Result(
+      false,
+      getString(Res.string.regex_validation_error_msg_with_entry_format, entryFormat),
+    )
+  }
+}
