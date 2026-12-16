@@ -85,7 +85,7 @@ internal fun SignaturePad(
           if (readOnly || state.isLocked) {
             Modifier
           } else {
-            Modifier.drawStrokes(state) { padWidth ->
+            Modifier.withoutBackGesture().drawStrokes(state) { padWidth ->
               currentOnSignatureChange(state.toImageBitmap(padWidth))
             }
           }
