@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,6 +42,7 @@ import kotlin_fhir_data_capture.datacapture.generated.resources.button_paginatio
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_review
 import kotlin_fhir_data_capture.datacapture.generated.resources.cancel_questionnaire
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal const val QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG = "page_navigation_button"
@@ -117,8 +119,16 @@ private fun PageNavigationButton(
 ) {
   if (navigationViewState is QuestionnaireNavigationViewUIState.Enabled) {
     val buttonText = navigationViewState.labelText?.takeIf { it.isNotBlank() } ?: defaultText
+    val pendingTextInputs = LocalPendingTextInputs.current
+    val coroutineScope = rememberCoroutineScope()
     Button(
-      onClick = navigationViewState.onClickAction,
+      onClick = {
+        coroutineScope.launch {
+          // Text typed within `textInputDebounce` of the click is not an answer yet.
+          pendingTextInputs?.handlePendingText()
+          navigationViewState.onClickAction()
+        }
+      },
       modifier = modifier.testTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG),
     ) {
       Text(text = buttonText)

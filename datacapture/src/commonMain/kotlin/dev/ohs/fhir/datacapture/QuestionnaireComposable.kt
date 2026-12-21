@@ -107,8 +107,6 @@ fun Questionnaire(
   LaunchedEffect(Unit) {
     viewModel.setOnSubmitButtonClickListener {
       onSubmit {
-        // Text typed within `textInputDebounce` of Submit is not an answer yet.
-        pendingTextInputs.handlePendingText()
         val invalidValidationLinkIds =
           viewModel.validateQuestionnaireUpdateUIAndGetErrorFields(flattenedQuestionnaireItems)
         if (invalidValidationLinkIds.isNotEmpty()) {
