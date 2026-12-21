@@ -221,10 +221,10 @@ internal object BarcodeItemViewFactory : QuestionnaireItemViewFactory {
 }
 
 /**
- * Renders items whose item control code is `barcode` with a barcode scanner, and stores the scanned
- * text as a string answer.
+ * Renders items whose item control code is `barcode` as a barcode scanner. The scanned text is
+ * stored as a string answer, so use it on `string` items.
  *
- * `barcode` is not an HL7 item control code, so this matcher has to be registered through
+ * `barcode` is not an HL7 item control code, so register this matcher through
  * [dev.ohs.fhir.datacapture.QuestionnaireItemViewFactoryMatchersProvider].
  */
 val BarcodeItemViewFactoryMatcher =
