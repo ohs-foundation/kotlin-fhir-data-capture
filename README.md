@@ -206,6 +206,11 @@ CompositionLocalProvider(
 Without these hooks, external value sets resolve to no options and x-fhir-query expressions fail.
 See the [conformance](docs/conformance.md) doc for which features depend on which resolver.
 
+### Contrib widgets
+
+Contrib widgets are optional and ship separately from the core library, so apps only get their
+dependencies when they use them. See the [contrib README](contrib/README.md) for the list and setup.
+
 ### Validating a QuestionnaireResponse
 
 The `Questionnaire` composable validates answers as the user fills the form and on submit. To
@@ -484,6 +489,9 @@ CI task:
 | **iOS (Simulator)**       | `:datacapture:iosSimulatorArm64Test`        | `macos-latest`  | `commonTest`            | Runs in simulator environment                                                                                                                                               |
 | **iOS Release Framework** | `:datacapture:linkReleaseFrameworkIosArm64` | `macos-latest`  | N/A                     | Build-only regression check (no test source sets) guarding against the Kotlin/Native LTO OOM in [#35](https://github.com/ohs-foundation/kotlin-fhir-data-capture/issues/35) |
 
+The JVM, Wasm, JS, Android, and iOS Simulator jobs also run the same test task for
+`:contrib:barcode`.
+
 #### Running tests locally
 
 To run all CI-validated test suites locally:
@@ -514,8 +522,9 @@ automatically on CI. To run them locally:
 
 ### Publishing
 
-To publish a new release, first update `mavenVersion` in `gradle.properties` to the new version.
-Then follow one of the methods below:
+The core library and the contrib widgets are released together with the same version. To publish a
+new release, first update `mavenVersion` in `gradle.properties` to the new version. Then follow one
+of the methods below:
 
 #### Maven Local
 
@@ -523,7 +532,7 @@ To publish artifacts to your local Maven repository (`~/.m2/repository`) for loc
 testing, run:
 
 ```bash
-./gradlew :datacapture:publishToMavenLocal
+./gradlew :datacapture:publishToMavenLocal :contrib:barcode:publishToMavenLocal
 ```
 
 #### Maven Central
@@ -558,7 +567,7 @@ signing.secretKeyRingFile=/path/to/secring.gpg
 Then run:
 
 ```bash
-./gradlew :datacapture:publishToMavenCentral
+./gradlew publishToMavenCentral
 ```
 
 ##### Publishing to Maven Central using GitHub Actions
