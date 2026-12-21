@@ -206,34 +206,10 @@ CompositionLocalProvider(
 Without these hooks, external value sets resolve to no options and x-fhir-query expressions fail.
 See the [conformance](docs/conformance.md) doc for which features depend on which resolver.
 
-### Adding the barcode widget
+### Contrib widgets
 
-The barcode widget uses an item control code that HL7 does not define, so it is a separate module
-and not part of the core library. Apps that do not use it do not get its dependencies.
-
-`contrib/barcode` renders items with the `barcode` item control code as a barcode scanner and stores
-the scanned text as a string answer. Add it next to the core library, with the same version:
-
-```kotlin
-implementation("dev.ohs.fhir:fhir-data-capture-contrib-barcode:<version>")
-```
-
-Then register its matcher:
-
-```kotlin
-Questionnaire(
-    questionnaireJson = myQuestionnaireJson,
-    matchersProvider = object : QuestionnaireItemViewFactoryMatchersProvider {
-        override fun get() = listOf(BarcodeItemViewFactoryMatcher)
-    },
-    onSubmit = { getResponse -> /* handle submit as above */ },
-    onCancel = { /* handle cancel as above */ },
-)
-```
-
-- **Android**: the module adds the `CAMERA` permission to the app's manifest.
-- **iOS**: the app must set `NSCameraUsageDescription` in its `Info.plist`.
-- **JVM**: the scanner brings in OpenCV's native libraries for every desktop platform, about 400 MB.
+Contrib widgets are optional and ship separately from the core library, so apps only get their
+dependencies when they use them. See the [contrib README](contrib/README.md) for the list and setup.
 
 ### Validating a QuestionnaireResponse
 
@@ -434,8 +410,9 @@ automatically on CI. To run them locally:
 
 ### Publishing
 
-To publish a new release, first update `mavenVersion` in `gradle.properties` to the new version.
-Then follow one of the methods below:
+The core library and the contrib widgets are released together with the same version. To publish a
+new release, first update `mavenVersion` in `gradle.properties` to the new version. Then follow one
+of the methods below:
 
 #### Maven Local
 
@@ -443,7 +420,7 @@ To publish artifacts to your local Maven repository (`~/.m2/repository`) for loc
 testing, run:
 
 ```bash
-./gradlew :datacapture:publishToMavenLocal
+./gradlew :datacapture:publishToMavenLocal :contrib:barcode:publishToMavenLocal
 ```
 
 #### Maven Central
@@ -478,7 +455,7 @@ signing.secretKeyRingFile=/path/to/secring.gpg
 Then run:
 
 ```bash
-./gradlew :datacapture:publishToMavenCentral
+./gradlew publishToMavenCentral
 ```
 
 ##### Publishing to Maven Central using GitHub Actions
