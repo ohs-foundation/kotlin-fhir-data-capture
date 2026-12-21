@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <string name="scan_barcode">SCAN BARCODE</string>
+    <string name="rescan">RE-SCAN</string>
+    <string name="camera_permission_required">Camera Permission Required</string>
+    <string name="camera_permission_message">Camera access is required to scan barcodes. Please grant camera permission to continue.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="cancel">Cancel</string>
+</resources>

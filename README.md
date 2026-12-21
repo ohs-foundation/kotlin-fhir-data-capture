@@ -22,8 +22,8 @@ A Kotlin Multiplatform library for collecting, validating, and processing struct
 - Answer validation against questionnaire constraints, with per-field error messages and a
   standalone validation API
 - Pagination, review page, read-only mode, repeating groups, and entry-mode control
-- Template-based [data extraction](#extracting-fhir-resources) of FHIR resources from
-  questionnaire responses
+- Template-based and definition-based [data extraction](#extracting-fhir-resources) of FHIR
+  resources from questionnaire responses
 - FHIRPath evaluation powered by
   [Kotlin FHIRPath](https://github.com/ohs-foundation/kotlin-fhirpath)
 - Predictable and [well-documented](#conformance) behavior, including explicit documentation of
@@ -48,8 +48,8 @@ standard extension.
 
 The library implements a subset of the
 [Structured Data Capture implementation guide STU4 (v4.0.0)](https://hl7.org/fhir/uv/sdc/STU4/).
-Advanced rendering, form behavior and calculation, and template-based extraction are implemented.
-The SDC population module and the other extraction mechanisms are not.
+Advanced rendering, form behavior and calculation, and template-based and definition-based
+extraction are implemented. The SDC population module and the other extraction mechanisms are not.
 
 See [SDC conformance](docs/conformance.md#structured-data-capture-specification) for
 feature-by-feature status, supported expression languages, and FHIRPath environment variables.
@@ -78,8 +78,9 @@ The library also supports the following
 
 ## Catalog app
 
-The `catalog` module is a multiplatform demo application. To run the iOS variant see
-[catalog-iosApp/README.md](catalog-iosApp/README.md).
+The `catalog` folder holds the multiplatform demo application: `shared` (common UI), `androidApp` and
+`iosApp`. To run the iOS variant see
+[catalog/iosApp/README.md](catalog/iosApp/README.md).
 
 ## User guide
 
@@ -206,6 +207,11 @@ CompositionLocalProvider(
 Without these hooks, external value sets resolve to no options and x-fhir-query expressions fail.
 See the [conformance](docs/conformance.md) doc for which features depend on which resolver.
 
+### Contrib widgets
+
+Contrib widgets are optional and ship separately from the core library, so apps only get their
+dependencies when they use them. See the [contrib README](contrib/README.md) for the list and setup.
+
 ### Validating a QuestionnaireResponse
 
 The `Questionnaire` composable validates answers as the user fills the form and on submit. To
@@ -228,56 +234,62 @@ supported constraints and their caveats.
 Extraction converts a completed `QuestionnaireResponse` into other FHIR resources, for example a
 `Patient` from a registration questionnaire or an `Observation` from a clinical assessment.
 
-Extraction is not invoked by the `Questionnaire` composable. Run it on the response returned from
-`onSubmit`. The library does not persist extracted resources. Submitting them to a FHIR server, or
-otherwise storing them, is the caller's responsibility.
+The `Questionnaire` composable does not run extraction: run it on the response returned from
+`onSubmit`. The library does not store extracted resources. Submitting them to a FHIR server is up
+to the caller.
 
 The following table lists the SDC extraction mechanisms and their entry points. See
 [extraction conformance](docs/conformance.md#data-extraction) for extension-level status.
 
-| Mechanism                                                                               | Entry point                                                                                                                              | Support |
-|:----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------|:--------|
-| [Template-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)     | [`TemplateExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/template/TemplateExtractionEngine.kt) | ✅      |
-| [Definition-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract) |                                                                                                                                          | ⛔      |
-| [StructureMap-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#map-extract)      |                                                                                                                                          | ⛔      |
-| [Observation-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#obs-extract)       |                                                                                                                                          | ⛔      |
+| Mechanism                                                                               | Entry point                                                                                                                                    | Support |
+|:----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------|:--------|
+| [Template-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)     | [`TemplateExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/template/TemplateExtractionEngine.kt)       | ✅      |
+| [Definition-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract) | [`DefinitionExtractionEngine`](datacapture/src/commonMain/kotlin/dev/ohs/fhir/datacapture/extraction/definition/DefinitionExtractionEngine.kt) | ⚠️      |
+| [StructureMap-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#map-extract)      |                                                                                                                                                | ⛔      |
+| [Observation-based](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#obs-extract)       |                                                                                                                                                | ⛔      |
+
+Both engines:
+
+- Take the Kotlin FHIR `dev.ohs.fhir.model.r4.Questionnaire` model, not the JSON string passed to
+  the `Questionnaire` composable. Decode the JSON with a `kotlinx.serialization` `Json` instance,
+  as shown in [Usage](#usage). The model class shares its name with the composable, so import one
+  of them with an alias when both are used in the same file.
+- Are synchronous, non-suspending functions.
+- Throw `DataExtractionException` when `questionnaireResponse.questionnaire` is set and does not
+  match `questionnaire.url`, its version, or `Questionnaire/{id}`.
+- Build each `Bundle.entry` as described in [Entry properties](#entry-properties).
 
 #### Template-based extraction
 
 `TemplateExtractionEngine` builds resources from templates contained in the `Questionnaire`:
 
-1. Template resources are contained in the `Questionnaire` and declared on the `Questionnaire` or
-   on its items. See [Template declarations](#template-declarations).
+1. Templates are contained resources, declared on the `Questionnaire` or on its items. See
+   [Template declarations](#template-declarations).
 2. Elements inside each template carry `templateExtractContext` and `templateExtractValue`
-   extensions. Their FHIRPath expressions bind the template to data in the
-   `QuestionnaireResponse`. See [Template extensions](#template-extensions).
-3. `TemplateExtractionEngine.extract()` evaluates the expressions against a
-   `QuestionnaireResponse` and returns a `Bundle` of the resulting resources.
+   extensions, whose FHIRPath expressions bind the template to the `QuestionnaireResponse`. See
+   [Template extensions](#template-extensions).
+3. `TemplateExtractionEngine.extract()` evaluates the expressions and returns a `Bundle` of the
+   resulting resources.
 
 ##### Template declarations
 
-A template is declared with one of the following extensions:
-
-- **`sdc-questionnaire-templateExtract`**: placed on the `Questionnaire` or on an item. References
-  one contained resource, which produces at most one `Bundle` entry per evaluation.
-  `TemplateExtractionEngine` generates the entry's `fullUrl` and `request`: a `POST` when the extracted resource has no `id`,
-  and a `PUT` otherwise.
+- **`sdc-questionnaire-templateExtract`**: on the `Questionnaire` or on an item. References one
+  contained resource, which produces at most one `Bundle` entry per evaluation. Its `fullUrl`,
+  `resourceId`, `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifNoneExist` sub-extensions are
+  FHIRPath expressions, see [Entry properties](#entry-properties).
   - On the `Questionnaire`, the template is evaluated once.
-  - On an item, the template is evaluated once per group instance for a repeating group, once per
-    answer for a repeating question, and once otherwise.
+  - On an item, it is evaluated once per group instance for a repeating group, once per answer for
+    a repeating question, and once per matching response item otherwise.
   - An item-level template is not evaluated when the `QuestionnaireResponse` has no matching item,
     or when a repeating question has no answers.
-  - When the `QuestionnaireResponse` has several items matching an item that is not a repeating
-    group, only the first is used.
-- **`sdc-questionnaire-templateExtractBundle`**: placed on the `Questionnaire`. References one
-  contained `Bundle` whose entries are templates.
-  - Entries are emitted as authored after their template extensions are processed.
-    `TemplateExtractionEngine` does not generate `fullUrl` or `request` for them, so each entry
-    must carry its own.
-  - Only the first `templateExtractBundle` extension on the `Questionnaire` is used.
+- **`sdc-questionnaire-templateExtractBundle`**: on the `Questionnaire`. References one contained
+  `Bundle` whose entries are templates.
+  - Entries are emitted as authored after their template extensions are processed, so each must
+    carry its own `fullUrl` and `request`.
+  - Only the first `templateExtractBundle` extension is used.
 
-Both extensions must reference a resource contained in the `Questionnaire`. References to
-non-contained resources are not resolved.
+Both must reference a resource contained in the `Questionnaire`. Other references are not
+resolved.
 
 ##### Template extensions
 
@@ -287,9 +299,9 @@ non-contained resources are not resolved.
     the matching response item for an item-level template. For a repeating question, the response
     item holds only the answer being extracted.
   - A nested context expression is evaluated relative to the enclosing context.
-  - When the expression returns multiple results, an element of an array, or an entry of a
-    template `Bundle`, is emitted once per result. On the root of a `templateExtract` template or
-    on a single-valued element, only the first result is used.
+  - When the expression returns several results, an array element or a template `Bundle` entry is
+    emitted once per result. On the root of a `templateExtract` template or on a single-valued
+    element, only the first result is used.
 - **`sdc-questionnaire-templateExtractValue`**: replaces the element it is attached to with the
   result of the FHIRPath expression, evaluated against the current context.
   - On a primitive element, the result replaces the value. Inside an array, each result becomes
@@ -298,8 +310,8 @@ non-contained resources are not resolved.
     value. The same multiple-result rules apply.
 
 **No-result behavior**: when a `templateExtractContext` or `templateExtractValue` expression
-returns no results, the element it is attached to is omitted from the output. It is not set to an
-empty or null value. When this happens on the root of a template, no resource is extracted for it.
+returns no results, the element it is attached to is omitted, not set to an empty or null value.
+On the root of a template, no resource is extracted.
 
 ##### Usage
 
@@ -318,31 +330,137 @@ if (TemplateExtractionEngine.canExtract(questionnaire)) {
 
 **Behavior**
 
-- `TemplateExtractionEngine.canExtract()` returns `true` when the `Questionnaire` or any of its
-  items declares a template.
-- `TemplateExtractionEngine.extract()` takes the Kotlin FHIR `dev.ohs.fhir.model.r4.Questionnaire`
-  model, not the JSON string passed to the `Questionnaire` composable. Decode the JSON with a
-  `kotlinx.serialization` `Json` instance as shown. The model class shares its name with the
-  composable, so import one of them with an alias when both are used in the same file.
-- `TemplateExtractionEngine.extract()` is a synchronous, non-suspending function.
-- The returned `Bundle` contains one entry per extracted resource. Its `type` is `transaction`,
-  unless a template `Bundle` is declared, in which case it is the `type` of that template
-  `Bundle`.
+- `canExtract()` returns `true` when the `Questionnaire` or any of its items declares a template.
+- The returned `Bundle` has one entry per extracted resource. Its `type` is `transaction`, or the
+  `type` of a declared template `Bundle`. It has no entries when `canExtract()` is `false`.
 
 **Errors**
 
-- `TemplateExtractionEngine.extract()` throws `IllegalArgumentException` when
-  `TemplateExtractionEngine.canExtract()` is `false`, when a declared template reference does not
-  resolve to a contained resource, or when `questionnaireResponse.questionnaire` is set and does
-  not equal `questionnaire.url`.
-- `TemplateExtractionEngine.extract()` throws `DataExtractionException` when, after those checks,
-  a value cannot be converted to the type of the element it replaces or an extracted resource or
-  `Bundle` entry cannot be built from the processed template.
-- A template FHIRPath expression that fails to evaluate does not throw. The failure is logged and
-  the expression is treated as returning no results.
+- `extract()` also throws `DataExtractionException` when a template reference does not resolve to
+  a contained resource, when a value cannot be converted to the type of the element it replaces,
+  or when a resource or `Bundle` entry cannot be built from the processed template.
+- A template FHIRPath expression that fails to evaluate does not throw. It is logged and treated
+  as returning no results.
 
 See the [SDC template-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#template-extract)
 for the full model, including cross-resource references via `sdc-questionnaire-extractAllocateId`.
+
+#### Definition-based extraction
+
+`DefinitionExtractionEngine` builds resources from the structure of the `Questionnaire`:
+
+1. A `definitionExtract` extension on the `Questionnaire` or on an item starts a resource of the
+   type or profile named by its `definition` canonical.
+2. Items below it whose `definition` is `<canonical>#<element id>` write their answers into that
+   element. See [Definition extensions](#definition-extensions).
+3. `DefinitionExtractionEngine.extract()` walks the `QuestionnaireResponse` and returns a `Bundle`
+   of the resulting resources.
+
+##### Definition extensions
+
+- **`sdc-questionnaire-definitionExtract`**: on the `Questionnaire` or on an item. Produces one
+  `Bundle` entry per extracted resource. Its `fullUrl`, `ifNoneMatch`, `ifModifiedSince`,
+  `ifMatch`, and `ifNoneExist` sub-extensions are FHIRPath expressions, see
+  [Entry properties](#entry-properties).
+  - On the `Questionnaire`, the resource is always extracted.
+  - On an item, the resource is extracted once per group instance for a repeating group, once per
+    answer for a repeating question, and once otherwise.
+  - An item-level resource is not extracted when the item has no answers, or when its only
+    answers belong to a nested `definitionExtract` for another resource.
+  - When the canonical is a profile, it is added to `meta.profile`.
+- **`Questionnaire.item.definition`**: writes the item's answers into the element it names, for
+  example `http://hl7.org/fhir/StructureDefinition/Patient#Patient.name.family`.
+  - A group mapped to an element creates one element per group instance, and its child items
+    write into that element. Outside such a group, each item creates its own element.
+  - Intermediate elements are created as needed.
+  - A choice element is resolved from the answer type (`Observation.value[x]`) or from the
+    element id (`Observation.valueQuantity`).
+  - A `definition` for another canonical is ignored.
+- **`sdc-questionnaire-definitionExtractValue`**: writes a `fixed-value`, or the result of a
+  FHIRPath `expression`, into the element named by its `definition`.
+  - On the `Questionnaire`, the value is always written. On an item, it is written when the item,
+    or an item below it, has answers.
+  - Values that one item writes below the same repeating element, for example
+    `Patient.identifier.system` and `Patient.identifier.value`, share one element.
+  - When the expression returns no results, nothing is written. When it returns several for a
+    single-valued element, only the first is used.
+- **`sdc-questionnaire-extractAllocateId`**: allocates a `urn:uuid:` exposed as a FHIRPath
+  variable. One value is allocated on the `Questionnaire`, per group instance for a repeating
+  group, and per answer for a repeating question.
+
+##### Usage
+
+```kotlin
+if (DefinitionExtractionEngine.canExtract(questionnaire)) {
+    val bundle: Bundle = DefinitionExtractionEngine.extract(questionnaire, questionnaireResponse)
+    // post the bundle to your FHIR server
+}
+```
+
+**Behavior**
+
+- `canExtract()` returns `true` when the `Questionnaire` or any of its items declares a
+  `definitionExtract`.
+- The returned `Bundle` has one entry per extracted resource, and its `type` is `transaction`. It
+  has no entries when `canExtract()` is `false`.
+- The resource type is taken from a core resource canonical, else from the element ids used with
+  a profile canonical, else from the optional `resolveProfileResourceType` argument.
+- Profile StructureDefinitions are not read. Fixed values, pattern values, and slices defined by a
+  profile are not applied, and an item or value mapped to an extension slice, such as
+  `Patient.extension:birthPlace`, is omitted.
+- The deprecated `sdc-questionnaire-itemExtractionContext` extension is not supported. Use
+  `definitionExtract` instead.
+
+**Errors**
+
+- `extract()` also throws `DataExtractionException` when:
+  - a single-valued element receives several answers, answers from several items, or several
+    instances of a group;
+  - a `definition` has no element id, or a question's `definition` names only the resource;
+  - two `definitionExtract` extensions on the same item, or on the `Questionnaire`, share a
+    canonical;
+  - an extracted resource refers to the `fullUrl` of a resource that could not be built.
+- A `definitionExtractValue` expression that fails to evaluate does not throw. It is logged and
+  treated as returning no results.
+- An item or `definitionExtractValue` that cannot be written, for example because its `definition`
+  names an element that does not exist, does not throw. It is logged and omitted, with the items
+  below it.
+- A resource that cannot be built, for example because a coded answer is not in a required value
+  set, does not throw. It is logged and omitted.
+
+See the [SDC definition-based extraction specification](https://hl7.org/fhir/uv/sdc/STU4/extraction.html#definition-extract)
+for the full model.
+
+#### Entry properties
+
+Both engines build each `Bundle.entry` as SDC defines:
+
+- `fullUrl` is the result of the `fullUrl` expression, or a new `urn:uuid:`.
+- `request` is a `PUT` to `<type>/<id>` when the extracted resource has an `id`, and a `POST` to
+  `<type>` otherwise. For `templateExtract`, the `resourceId` expression sets that `id`.
+- Each `ifNoneMatch`, `ifModifiedSince`, `ifMatch`, and `ifNoneExist` header is the result of its
+  expression. An `ifModifiedSince` result must be a timestamp with a time zone.
+
+An expression that returns no results, fails to evaluate, or returns a value of the wrong type does
+not throw. It is logged, its property is omitted, and the resource is still extracted, as the SDC
+[`templateExtract`](https://hl7.org/fhir/uv/sdc/STU4/StructureDefinition-sdc-questionnaire-templateExtract.html) and
+[`definitionExtract`](https://hl7.org/fhir/uv/sdc/STU4/StructureDefinition-sdc-questionnaire-definitionExtract.html)
+extensions require.
+
+Without its `ifNoneMatch`, `ifMatch`, or `ifNoneExist` header, a request is unconditional: a create
+can duplicate a resource, and an update can overwrite a newer version. To check for this before you
+submit the `Bundle`, call `extractWithOutcome()` instead of `extract()`:
+
+```kotlin
+val outcome = DefinitionExtractionEngine.extractWithOutcome(questionnaire, questionnaireResponse)
+if (outcome.omittedConditions.isEmpty()) {
+    // post outcome.bundle to your FHIR server
+}
+```
+
+Each `OmittedCondition` holds the entry's `fullUrl`, the header, and its expression.
+`TemplateExtractionEngine.extractWithOutcome()` works the same way. It does not cover the entries
+of a `templateExtractBundle`, whose requests come from the template `Bundle` itself.
 
 ## Developer guide
 
@@ -371,6 +489,9 @@ CI task:
 | **Android**               | `:datacapture:testAndroidHostTest`          | `ubuntu-latest` | `commonTest`            | Runs host unit tests on JVM                                                                                                                                                 |
 | **iOS (Simulator)**       | `:datacapture:iosSimulatorArm64Test`        | `macos-latest`  | `commonTest`            | Runs in simulator environment                                                                                                                                               |
 | **iOS Release Framework** | `:datacapture:linkReleaseFrameworkIosArm64` | `macos-latest`  | N/A                     | Build-only regression check (no test source sets) guarding against the Kotlin/Native LTO OOM in [#35](https://github.com/ohs-foundation/kotlin-fhir-data-capture/issues/35) |
+
+The JVM, Wasm, JS, Android, and iOS Simulator jobs also run the same test task for
+`:contrib:barcode`.
 
 #### Running tests locally
 
@@ -402,8 +523,9 @@ automatically on CI. To run them locally:
 
 ### Publishing
 
-To publish a new release, first update `mavenVersion` in `gradle.properties` to the new version.
-Then follow one of the methods below:
+The core library and the contrib widgets are released together with the same version. To publish a
+new release, first update `mavenVersion` in `gradle.properties` to the new version. Then follow one
+of the methods below:
 
 #### Maven Local
 
@@ -411,7 +533,7 @@ To publish artifacts to your local Maven repository (`~/.m2/repository`) for loc
 testing, run:
 
 ```bash
-./gradlew :datacapture:publishToMavenLocal
+./gradlew :datacapture:publishToMavenLocal :contrib:barcode:publishToMavenLocal
 ```
 
 #### Maven Central
@@ -446,7 +568,7 @@ signing.secretKeyRingFile=/path/to/secring.gpg
 Then run:
 
 ```bash
-./gradlew :datacapture:publishToMavenCentral
+./gradlew publishToMavenCentral
 ```
 
 ##### Publishing to Maven Central using GitHub Actions
