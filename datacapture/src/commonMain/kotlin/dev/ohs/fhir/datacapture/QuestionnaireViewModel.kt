@@ -91,11 +91,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
@@ -615,19 +612,19 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
     this.shouldShowCancelButton = showCancelButton
   }
 
+  private var areCalculatedExpressionsInitialized = false
+
   /** [QuestionnaireState] to be displayed in the UI. */
   internal val questionnaireStateFlow: StateFlow<QuestionnaireState> =
     combine(modificationCount, currentPageIndexFlow, isInReviewModeFlow) { _, _, _ ->
+        // Calculate answers before the first state is built, so that it uses them, for example in
+        // enablement and validation.
+        if (!areCalculatedExpressionsInitialized) {
+          initializeCalculatedExpressions()
+          areCalculatedExpressionsInitialized = true
+        }
         getQuestionnaireState()
       }
-      .withIndex()
-      .onEach {
-        if (it.index == 0) {
-          initializeCalculatedExpressions()
-          modificationCount.update { count -> count + 1 }
-        }
-      }
-      .map { it.value }
       .stateIn(
         viewModelScope,
         SharingStarted.Lazily,
