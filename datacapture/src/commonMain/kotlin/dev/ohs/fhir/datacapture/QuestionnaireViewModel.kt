@@ -27,7 +27,6 @@ import dev.ohs.fhir.datacapture.extensions.EntryMode
 import dev.ohs.fhir.datacapture.extensions.FhirR4Boolean
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.datacapture.extensions.addMissingResponseItems
-import dev.ohs.fhir.datacapture.extensions.allItems
 import dev.ohs.fhir.datacapture.extensions.copyNestedItemsToChildlessAnswers
 import dev.ohs.fhir.datacapture.extensions.cqfExpression
 import dev.ohs.fhir.datacapture.extensions.createQuestionnaireResponseItem
@@ -485,19 +484,6 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           }
       }
       .build()
-
-  /** Clears all the answers from the questionnaire response by iterating through each item. */
-  fun clearAllAnswers() {
-    questionnaireResponse.value =
-      questionnaireResponse.value
-        .toBuilder()
-        .apply { this.allItems.map { it.toBuilder().answer.apply { this.clear() } } }
-        .build()
-    draftAnswerMap.clear()
-    modifiedQuestionnaireResponseItemSet.clear()
-    responseItemToAnswersMapForDisabledQuestionnaireItem.clear()
-    modificationCount.update { it + 1 }
-  }
 
   /**
    * Validates entire questionnaire and return the validation results. As a side effect, it triggers
