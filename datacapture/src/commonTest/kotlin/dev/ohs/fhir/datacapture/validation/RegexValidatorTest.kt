@@ -16,6 +16,7 @@
 package dev.ohs.fhir.datacapture.validation
 
 import com.ionspin.kotlin.bignum.decimal.toBigDecimal
+import dev.ohs.fhir.datacapture.extensions.EXTENSION_ENTRY_FORMAT_URL
 import dev.ohs.fhir.model.r4.Code
 import dev.ohs.fhir.model.r4.Coding
 import dev.ohs.fhir.model.r4.Decimal
@@ -27,6 +28,7 @@ import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.String as FhirString
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
@@ -118,6 +120,45 @@ class RegexValidatorTest {
     val result = RegexValidator.validate(questionnaireItem, answer) { null }
 
     assertFalse(result.isValid)
+    assertEquals("The answer is not in the expected format", result.errorMessage)
+  }
+
+  @Test
+  fun shouldGiveEntryFormatInErrorMessageIfAnswerDoesNotMatchRegex() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.String),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = REGEX_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.String(
+                    value = FhirString.Builder().apply { value = "^[0-9]{8}$" }.build()
+                  )
+              },
+              Extension.Builder(url = EXTENSION_ENTRY_FORMAT_URL).apply {
+                value =
+                  Extension.Value.String(
+                    value = FhirString.Builder().apply { value = "8 digits" }.build()
+                  )
+              },
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value = QuestionnaireResponse.Item.Answer.Value.String(value = FhirString(value = "1234"))
+        }
+        .build()
+
+    val result = RegexValidator.validate(questionnaireItem, answer) { null }
+
+    assertFalse(result.isValid)
+    assertEquals("The answer is not in the expected format: 8 digits", result.errorMessage)
   }
 
   @Test

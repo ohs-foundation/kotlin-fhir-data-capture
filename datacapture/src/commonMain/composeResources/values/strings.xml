@@ -133,9 +133,12 @@
         >%1$s</xliff:g>  </string>
     <string
         name="regex_validation_error_msg"
-    >The answer doesn\'t match regular expression: <xliff:g
-            id="answer_value"
-        >%1$s</xliff:g> </string>
+    >The answer is not in the expected format</string>
+    <string
+        name="regex_validation_error_msg_with_entry_format"
+    >The answer is not in the expected format: <xliff:g
+            id="entry_format"
+        >%1$s</xliff:g></string>
     <string
         name="number_format_validation_error_msg"
     >Only use (.) between two numbers. Other special characters are not supported.</string>

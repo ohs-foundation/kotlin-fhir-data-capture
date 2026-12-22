@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.ohs.fhir.datacapture.LocalDataCaptureConfig
+import dev.ohs.fhir.datacapture.extensions.entryFormat
 import dev.ohs.fhir.datacapture.extensions.itemMedia
 import dev.ohs.fhir.datacapture.extensions.localizedFlyoverAnnotatedString
 import dev.ohs.fhir.datacapture.extensions.unit
@@ -76,6 +77,7 @@ class TextInputFactory(
           isReadOnly = questionnaireViewItem.questionnaireItem.readOnly?.value == true,
           keyboardOptions = keyboardOptions,
           isMultiLine = isMultiLine,
+          placeholder = questionnaireViewItem.questionnaireItem.entryFormat,
         )
       }
     DisposableEffect(composeViewQuestionnaireState) {

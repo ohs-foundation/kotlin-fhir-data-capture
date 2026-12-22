@@ -64,6 +64,7 @@ internal fun EditTextFieldItem(modifier: Modifier, textFieldState: EditTextField
     inputText = textFieldState.inputText,
     onInputTextChange = textFieldState::onInputTextChange,
     hint = textFieldState.hint,
+    placeholder = textFieldState.placeholder,
     helperText = textFieldState.helperText,
     isError = textFieldState.isError,
     isReadOnly = textFieldState.isReadOnly,
@@ -78,6 +79,7 @@ internal fun OutlinedEditTextFieldItem(
   inputText: String,
   onInputTextChange: (String) -> Unit,
   hint: AnnotatedString?,
+  placeholder: String? = null,
   helperText: String?,
   isError: Boolean,
   isReadOnly: Boolean,
@@ -121,6 +123,7 @@ internal fun OutlinedEditTextFieldItem(
         }
         .testTag(EDIT_TEXT_FIELD_TEST_TAG),
     label = { hint?.let { Text(it) } },
+    placeholder = placeholder?.let { { Text(it) } },
     supportingText = { helperText?.let { Text(it) } },
     isError = isError,
     trailingIcon = {
@@ -173,6 +176,7 @@ internal data class EditTextFieldState(
   val isReadOnly: Boolean,
   val keyboardOptions: KeyboardOptions,
   val isMultiLine: Boolean,
+  val placeholder: String? = null,
   private val initialInputText: String,
   private val handleTextInputChange: suspend (String) -> Unit,
   private val coroutineScope: CoroutineScope,
