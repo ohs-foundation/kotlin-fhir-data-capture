@@ -22,6 +22,7 @@ import dev.ohs.fhir.datacapture.extensions.findVariableExpression
 import dev.ohs.fhir.datacapture.extensions.flattened
 import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extensions.isReferencedBy
+import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.isXFhirQuery
 import dev.ohs.fhir.datacapture.extensions.variableExpressions
 import dev.ohs.fhir.model.r4.Bundle
@@ -255,11 +256,14 @@ internal class ExpressionEvaluator(
    * @param expression the [Expression] Variable expression Questionnaire.Questionnaire.Item>] of
    *   child to parent
    * @param questionnaireItem the [Questionnaire.Item] where this expression is defined,
+   * @param questionnaireResponseItem the [QuestionnaireResponse.Item] of [questionnaireItem] to
+   *   bind to `%context`, if any
    * @return [Any] the result of expression
    */
   internal suspend fun evaluateQuestionnaireItemVariableExpression(
     expression: Expression,
     questionnaireItem: Questionnaire.Item,
+    questionnaireResponseItem: QuestionnaireResponse.Item? = null,
   ): Any? {
     require(
       questionnaireItem.variableExpressions.any {
@@ -268,7 +272,8 @@ internal class ExpressionEvaluator(
     ) {
       "The expression should come from the same questionnaire item"
     }
-    val variablesMap = extractItemDependentVariables(expression, questionnaireItem, null)
+    val variablesMap =
+      extractItemDependentVariables(expression, questionnaireItem, questionnaireResponseItem)
     return evaluateVariable(expression, variablesMap)
   }
 
@@ -294,7 +299,12 @@ internal class ExpressionEvaluator(
           .filterNot { variable -> reservedItemVariables.contains(variable) }
           .forEach { variableName ->
             if (this[variableName] == null) {
-              findAndEvaluateVariable(variableName, questionnaireItem, this)
+              findAndEvaluateVariable(
+                variableName,
+                questionnaireItem,
+                questionnaireResponseItem,
+                this,
+              )
             }
           }
       }
@@ -449,21 +459,31 @@ internal class ExpressionEvaluator(
    * @param variableName the [String] to match the variable in the ancestors
    * @param questionnaireItem the [Questionnaire.Item] from where we have to track hierarchy up in
    *   the ancestors
+   * @param questionnaireResponseItem the [QuestionnaireResponse.Item] of [questionnaireItem], used
+   *   to bind `%context` in the variables of the item and its ancestors
    * @param variablesMap the [Map<String, Any>] of variables
    */
   private suspend fun findAndEvaluateVariable(
     variableName: String,
     questionnaireItem: Questionnaire.Item,
+    questionnaireResponseItem: QuestionnaireResponse.Item?,
     variablesMap: MutableMap<String, Any?> = mutableMapOf(),
   ) {
     // First, check the questionnaire item itself
     val evaluatedValue =
       questionnaireItem.findVariableExpression(variableName)?.let { expression ->
-        evaluateQuestionnaireItemVariableExpression(expression, questionnaireItem)
+        evaluateQuestionnaireItemVariableExpression(
+          expression,
+          questionnaireItem,
+          questionnaireResponseItem,
+        )
       } // Secondly, check the ancestors of the questionnaire item
-      ?: findVariableInAncestors(variableName, questionnaireItem)?.let {
-          (questionnaireItem, expression) ->
-          evaluateQuestionnaireItemVariableExpression(expression, questionnaireItem)
+      ?: findVariableInAncestors(variableName, questionnaireItem)?.let { (ancestor, expression) ->
+          evaluateQuestionnaireItemVariableExpression(
+            expression,
+            ancestor,
+            questionnaireResponseItem?.let { ancestorResponseItem(it, ancestor) },
+          )
         } // Finally, check the variables defined on the questionnaire itself
         ?: questionnaire.findVariableExpression(variableName)?.let { expression ->
           evaluateQuestionnaireVariableExpression(expression, variablesMap)
@@ -492,6 +512,57 @@ internal class ExpressionEvaluator(
       parent = questionnaireItemParentMap[parent]
     }
     return null
+  }
+
+  /**
+   * Returns the response item of [ancestor] that [questionnaireResponseItem] is nested in, or null
+   * if [questionnaireResponseItem] is not in the questionnaire response.
+   *
+   * An instance of a repeated group is held as an answer to the group's response item. It is
+   * returned as a copy of that item with only the instance's items, as in the questionnaire
+   * response returned to the application, where each instance is its own item.
+   */
+  private fun ancestorResponseItem(
+    questionnaireResponseItem: QuestionnaireResponse.Item,
+    ancestor: Questionnaire.Item,
+  ): QuestionnaireResponse.Item? {
+    val (responseItem, answer) =
+      pathTo(questionnaireResponseItem)?.lastOrNull { (item, _) ->
+        item.linkId.value == ancestor.linkId.value
+      } ?: return null
+    return if (ancestor.isRepeatedGroup && answer != null) {
+      responseItem.copy(answer = emptyList(), item = answer.item)
+    } else {
+      responseItem
+    }
+  }
+
+  /**
+   * Returns the response items that [target] is nested in, from the root of the questionnaire
+   * response down, each with the answer the path goes through, if any. Items are compared by
+   * identity, since two instances of a repeated group can be equal.
+   */
+  private fun pathTo(
+    target: QuestionnaireResponse.Item
+  ): List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>? {
+    fun search(
+      items: List<QuestionnaireResponse.Item>,
+      path: List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>,
+    ): List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>? {
+      for (item in items) {
+        if (item === target) return path
+        search(item.item, path + (item to null))?.let {
+          return it
+        }
+        for (answer in item.answer) {
+          search(answer.item, path + (item to answer))?.let {
+            return it
+          }
+        }
+      }
+      return null
+    }
+    return search(questionnaireResponse.item, emptyList())
   }
 
   /**

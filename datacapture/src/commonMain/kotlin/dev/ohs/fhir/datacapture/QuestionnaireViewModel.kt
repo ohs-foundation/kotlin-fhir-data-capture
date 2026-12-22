@@ -652,9 +652,11 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
   }
 
   /**
-   * Evaluates the calculated expression of each of [calculatedItems], in order, and sets the result
-   * as the answer to its questionnaire response items. Each result is set before the next item is
-   * evaluated, so an item that uses an earlier one gets its new value.
+   * Evaluates the calculated expression of each of [calculatedItems], in order, for each of its
+   * questionnaire response items, and sets the result as the answer to that item. Each response
+   * item is bound to `%context`, so each instance of a repeated group gets its own value. Each
+   * result is set before the next item is evaluated, so an item that uses an earlier one gets its
+   * new value.
    *
    * Items answered by the user are not updated, so user input always takes precedence over
    * calculated answers. This also prevents any event loops.
@@ -665,15 +667,18 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
     keepAnswersWhenEmpty: Boolean,
   ) {
     calculatedItems.forEach { calculatedItem ->
-      val answers = expressionEvaluator.evaluateCalculatedExpression(calculatedItem)
-      if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
       // Walk the live response items (not builder copies) so the update is actually applied.
       questionnaireResponse.value.item
         .flatMap { it.descendant }
         .filter {
           it.linkId == calculatedItem.linkId && !modifiedQuestionnaireResponseItemSet.contains(it)
         }
-        .forEach { it.setCalculatedAnswers(answers) }
+        .forEach { responseItem ->
+          val answers =
+            expressionEvaluator.evaluateCalculatedExpression(calculatedItem, responseItem)
+          if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
+          responseItem.setCalculatedAnswers(answers)
+        }
     }
   }
 

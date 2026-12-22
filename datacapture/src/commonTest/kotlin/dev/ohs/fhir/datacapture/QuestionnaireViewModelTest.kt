@@ -15,6 +15,9 @@
  */
 package dev.ohs.fhir.datacapture
 
+import dev.ohs.fhir.datacapture.extensions.FhirR4String
+import dev.ohs.fhir.model.r4.Integer
+import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -52,6 +55,53 @@ class QuestionnaireViewModelTest {
     )
   }
 
+  @Test
+  fun calculatedExpression_shouldBeEvaluatedForEachInstanceOfARepeatedGroup() = runTest {
+    val viewModel = repeatedGroupViewModel()
+    viewModel.questionnaireStateFlow.first { it.displayMode !is DisplayMode.InitMode }
+
+    assertEquals(listOf(2, 4), viewModel.doubledInEachInstance())
+  }
+
+  @Test
+  fun calculatedExpression_shouldBeRecalculatedForTheEditedInstanceOfARepeatedGroup() = runTest {
+    val viewModel = repeatedGroupViewModel()
+    val state = viewModel.questionnaireStateFlow.first { it.displayMode !is DisplayMode.InitMode }
+
+    state.items
+      .filterIsInstance<QuestionnaireAdapterItem.Question>()
+      .filter { it.item.questionnaireItem.linkId.value == "qty" }[1]
+      .item
+      .setAnswer(
+        QuestionnaireResponse.Item.Answer(
+          value = QuestionnaireResponse.Item.Answer.Value.Integer(Integer(value = 5))
+        )
+      )
+
+    assertEquals(listOf(2, 10), viewModel.doubledInEachInstance())
+  }
+
+  private fun repeatedGroupViewModel() =
+    QuestionnaireViewModel(
+      mapOf(
+        EXTRA_QUESTIONNAIRE_JSON_STRING to REPEATED_GROUP_QUESTIONNAIRE,
+        EXTRA_QUESTIONNAIRE_RESPONSE_JSON_STRING to REPEATED_GROUP_RESPONSE,
+      ),
+      DataCaptureConfig(),
+    )
+
+  private suspend fun QuestionnaireViewModel.doubledInEachInstance(): List<Int?> =
+    getQuestionnaireResponse().item.map { instance ->
+      instance.item
+        .single { it.linkId == FhirR4String(value = "doubled") }
+        .answer
+        .singleOrNull()
+        ?.value
+        ?.asInteger()
+        ?.value
+        ?.value
+    }
+
   private companion object {
     val HEAVY_WEIGHT_QUESTIONNAIRE =
       """
@@ -85,6 +135,71 @@ class QuestionnaireViewModelTest {
             "type": "string",
             "enableWhen": [
               { "question": "double-weight", "operator": ">", "answerInteger": 50 }
+            ]
+          }
+        ]
+      }
+      """
+
+    /** `doubled` uses the group variable `qty`, read from the group instance via `%context`. */
+    val REPEATED_GROUP_QUESTIONNAIRE =
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "group",
+            "text": "Group",
+            "type": "group",
+            "repeats": true,
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/variable",
+                "valueExpression": {
+                  "name": "qty",
+                  "language": "text/fhirpath",
+                  "expression": "%context.item.where(linkId='qty').answer.value"
+                }
+              }
+            ],
+            "item": [
+              { "linkId": "qty", "text": "Quantity", "type": "integer" },
+              {
+                "linkId": "doubled",
+                "text": "Doubled",
+                "type": "integer",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                    "valueExpression": { "language": "text/fhirpath", "expression": "%qty * 2" }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+
+    val REPEATED_GROUP_RESPONSE =
+      """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "status": "in-progress",
+        "item": [
+          {
+            "linkId": "group",
+            "item": [
+              { "linkId": "qty", "answer": [{ "valueInteger": 1 }] },
+              { "linkId": "doubled" }
+            ]
+          },
+          {
+            "linkId": "group",
+            "item": [
+              { "linkId": "qty", "answer": [{ "valueInteger": 2 }] },
+              { "linkId": "doubled" }
             ]
           }
         ]
