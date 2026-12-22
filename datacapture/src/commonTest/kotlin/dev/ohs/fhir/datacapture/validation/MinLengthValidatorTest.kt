@@ -15,8 +15,13 @@
  */
 package dev.ohs.fhir.datacapture.validation
 
+import com.ionspin.kotlin.bignum.decimal.toBigDecimal
+import dev.ohs.fhir.model.r4.Code
+import dev.ohs.fhir.model.r4.Coding
+import dev.ohs.fhir.model.r4.Decimal
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Extension
+import dev.ohs.fhir.model.r4.FhirDecimal
 import dev.ohs.fhir.model.r4.Integer
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -140,5 +145,159 @@ class MinLengthValidatorTest {
     val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
 
     assertFalse(result.isValid)
+  }
+
+  @Test
+  fun shouldReturnValidResultIfIntegerAnswerLengthIsEqualToMinLength() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Integer),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = MIN_LENGTH_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.Integer(value = Integer.Builder().apply { value = 4 }.build())
+              }
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value = QuestionnaireResponse.Item.Answer.Value.Integer(value = Integer(value = 1234))
+        }
+        .build()
+
+    val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
+
+    assertTrue(result.isValid)
+  }
+
+  @Test
+  fun shouldReturnInvalidResultIfIntegerAnswerLengthIsLessThanMinLength() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Integer),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = MIN_LENGTH_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.Integer(value = Integer.Builder().apply { value = 6 }.build())
+              }
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value = QuestionnaireResponse.Item.Answer.Value.Integer(value = Integer(value = 1234))
+        }
+        .build()
+
+    val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
+
+    assertFalse(result.isValid)
+  }
+
+  @Test
+  fun shouldReturnValidResultIfDecimalAnswerLengthIsEqualToMinLength() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Decimal),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = MIN_LENGTH_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.Integer(value = Integer.Builder().apply { value = 4 }.build())
+              }
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value =
+            QuestionnaireResponse.Item.Answer.Value.Decimal(
+              value = Decimal(value = FhirDecimal.fromBigDecimal("12.5".toBigDecimal()))
+            )
+        }
+        .build()
+
+    val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
+
+    assertTrue(result.isValid)
+  }
+
+  @Test
+  fun shouldReturnInvalidResultIfDecimalAnswerLengthIsLessThanMinLength() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Decimal),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = MIN_LENGTH_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.Integer(value = Integer.Builder().apply { value = 6 }.build())
+              }
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value =
+            QuestionnaireResponse.Item.Answer.Value.Decimal(
+              value = Decimal(value = FhirDecimal.fromBigDecimal("12.5".toBigDecimal()))
+            )
+        }
+        .build()
+
+    val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
+
+    assertFalse(result.isValid)
+  }
+
+  @Test
+  fun shouldReturnValidResultIfAnswerIsNotOfAPrimitiveType() = runTest {
+    val questionnaireItem =
+      Questionnaire.Item.Builder(
+          linkId = FhirString.Builder().apply { value = "link-id" },
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Choice),
+        )
+        .apply {
+          extension =
+            mutableListOf(
+              Extension.Builder(url = MIN_LENGTH_EXTENSION_URL).apply {
+                value =
+                  Extension.Value.Integer(value = Integer.Builder().apply { value = 20 }.build())
+              }
+            )
+        }
+        .build()
+    val answer =
+      QuestionnaireResponse.Item.Answer.Builder()
+        .apply {
+          value =
+            QuestionnaireResponse.Item.Answer.Value.Coding(
+              value = Coding(code = Code(value = "a-long-code"))
+            )
+        }
+        .build()
+
+    val result = MinLengthValidator.validate(questionnaireItem, answer) { null }
+
+    assertTrue(result.isValid)
   }
 }

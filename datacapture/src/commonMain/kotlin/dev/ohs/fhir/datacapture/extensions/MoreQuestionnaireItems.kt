@@ -20,8 +20,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.decimal.toBigDecimal
 import dev.ohs.fhir.datacapture.QuestionnaireItemViewType
-import dev.ohs.fhir.datacapture.extraction.template.EXTENSION_EXTRACT_ALLOCATE_ID_URL
-import dev.ohs.fhir.datacapture.extraction.template.ItemExtractionContext
+import dev.ohs.fhir.datacapture.extraction.definition.EXTENSION_DEFINITION_EXTRACT_URL
 import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractDefinition
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Attachment
@@ -602,10 +601,8 @@ internal val Questionnaire.Item.answerOptionsToggleExpressions
           rootExtension.extension
             .filter { it.url == EXTENSION_ANSWER_OPTION_TOGGLE_EXPRESSION_OPTION }
             .map { it.value }
-        if (options.isEmpty()) {
-          throw IllegalArgumentException(
-            "Questionnaire item $linkId with extension '$EXTENSION_ANSWER_EXPRESSION_URL' requires at least one option. See http://hl7.org/fhir/uv/sdc/STU3/StructureDefinition-sdc-questionnaire-answerOptionsToggleExpression.html."
-          )
+        check(options.isNotEmpty()) {
+          "Questionnaire item $linkId with extension '$EXTENSION_ANSWER_EXPRESSION_URL' requires at least one option. See http://hl7.org/fhir/uv/sdc/STU3/StructureDefinition-sdc-questionnaire-answerOptionsToggleExpression.html."
         }
         val expression =
           rootExtension.extension
@@ -903,10 +900,7 @@ internal fun Questionnaire.Item.createQuestionnaireResponseItem():
           answer.isNotEmpty()
       ) {
         this.copyNestedItemsToChildlessAnswers(this@createQuestionnaireResponseItem)
-      } else if (
-        this@createQuestionnaireResponseItem.type.value ==
-          Questionnaire.QuestionnaireItemType.Group && repeats?.value != true
-      ) {
+      } else if (this@createQuestionnaireResponseItem.isNonRepeatedGroup) {
         this@createQuestionnaireResponseItem.item.forEach {
           if (!it.isRepeatedGroup) {
             this.item.add(it.createQuestionnaireResponseItem())
@@ -943,19 +937,15 @@ private fun Questionnaire.Item.createQuestionnaireResponseItemAnswers():
     return mutableListOf()
   }
 
-  if (
-    type.value == Questionnaire.QuestionnaireItemType.Group ||
-      type.value == Questionnaire.QuestionnaireItemType.Display
+  check(
+    type.value != Questionnaire.QuestionnaireItemType.Group &&
+      type.value != Questionnaire.QuestionnaireItemType.Display
   ) {
-    throw IllegalArgumentException(
-      "Questionnaire item ${linkId.value} has initial value(s) and is a group or display item. See rule que-8 at https://www.hl7.org/fhir/questionnaire-definitions.html#Questionnaire.item.initial."
-    )
+    "Questionnaire item ${linkId.value} has initial value(s) and is a group or display item. See rule que-8 at https://www.hl7.org/fhir/questionnaire-definitions.html#Questionnaire.item.initial."
   }
 
-  if ((answerOption.initialSelected.size > 1 || initial.size > 1) && repeats?.value == false) {
-    throw IllegalArgumentException(
-      "Questionnaire item ${linkId.value} can only have multiple initial values for repeating items. See rule que-13 at https://www.hl7.org/fhir/questionnaire-definitions.html#Questionnaire.item.initial."
-    )
+  check(repeats?.value == true || (answerOption.initialSelected.size <= 1 && initial.size <= 1)) {
+    "Questionnaire item ${linkId.value} can only have multiple initial values for repeating items. See rule que-13 at https://www.hl7.org/fhir/questionnaire-definitions.html#Questionnaire.item.initial."
   }
 
   val answersFromInitial =
@@ -982,8 +972,20 @@ private fun List<Questionnaire.Item>.flattenInto(output: MutableList<Questionnai
   }
 }
 
+internal val Questionnaire.Item.isGroup: Boolean
+  get() = type.value == Questionnaire.QuestionnaireItemType.Group
+
+/** True when this item, or an item below it, declares a `definitionExtract` extension. */
+internal fun Questionnaire.Item.hasDefinitionExtractRecursively(): Boolean =
+  extension.any { it.url == EXTENSION_DEFINITION_EXTRACT_URL } ||
+    item.any { it.hasDefinitionExtractRecursively() }
+
 internal val Questionnaire.Item.isRepeatedGroup: Boolean
   get() = type.value == Questionnaire.QuestionnaireItemType.Group && repeats?.value == true
+
+/** A group without `repeats` does not repeat. */
+internal val Questionnaire.Item.isNonRepeatedGroup: Boolean
+  get() = type.value == Questionnaire.QuestionnaireItemType.Group && repeats?.value != true
 
 /**
  * The template extraction extension can also appear on a Questionnaire.item so each logical
@@ -1028,43 +1030,4 @@ internal fun Questionnaire.Item.readCustomStyleExtension(styleUrl: StyleUrl): St
     }
   }
   return null
-}
-
-/**
- * Normalizes a questionnaire item into the logical extraction units defined by SDC.
- *
- * Repeating groups produce one context per repeated group instance, while repeating non-group
- * questions produce one synthetic context per answer so item-level templates behave like "extract
- * once per answer" instead of "extract once per response item".
- */
-internal fun Questionnaire.Item.toExtractionContexts(
-  matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemExtractionContext> {
-  if (matchingResponseItems.isEmpty()) return emptyList()
-
-  if (isRepeatedGroup) {
-    return matchingResponseItems.map { responseItem ->
-      ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-    }
-  }
-
-  val responseItem = matchingResponseItems.first()
-  if (repeats?.value == true) {
-    return responseItem.answer.map { responseAnswer ->
-      val syntheticItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            answer = mutableListOf(responseAnswer.toBuilder())
-            item = responseAnswer.item.map { child -> child.toBuilder() }.toMutableList()
-          }
-          .build()
-
-      ItemExtractionContext(baseContext = syntheticItem, childResponseItems = responseAnswer.item)
-    }
-  }
-
-  return listOf(
-    ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-  )
 }

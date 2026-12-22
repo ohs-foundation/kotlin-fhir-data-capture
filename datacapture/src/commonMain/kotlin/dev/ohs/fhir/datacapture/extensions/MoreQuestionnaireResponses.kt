@@ -28,6 +28,55 @@ val QuestionnaireResponse.Builder.allItems: List<QuestionnaireResponse.Item>
   get() = item.flatMap { it.build().descendant }
 
 /**
+ * Adds empty questionnaire response items so that each questionnaire item has at least one
+ * corresponding questionnaire response item. This is because an application-provided questionnaire
+ * response might not contain answers to unanswered or disabled questions.
+ *
+ * Repeated groups without instances are skipped, because [packRepeatedGroups] adds their
+ * questionnaire response items.
+ *
+ * This function should only be called on an unpacked questionnaire response, before
+ * [packRepeatedGroups].
+ */
+internal fun QuestionnaireResponse.Builder.addMissingResponseItems(questionnaire: Questionnaire) {
+  item = item.addMissingResponseItems(questionnaire.item).toMutableList()
+}
+
+private fun List<QuestionnaireResponse.Item.Builder>.addMissingResponseItems(
+  questionnaireItems: List<Questionnaire.Item>
+): List<QuestionnaireResponse.Item.Builder> {
+  // Use groupBy() and not associateBy(), because an unpacked repeated group has one questionnaire
+  // response item for each instance.
+  val linkIdToResponseItems = groupBy { it.linkId.value }
+  return questionnaireItems.flatMap { questionnaireItem ->
+    val responseItems = linkIdToResponseItems[questionnaireItem.linkId.value]
+    when {
+      !responseItems.isNullOrEmpty() ->
+        responseItems.onEach { it.addMissingNestedResponseItems(questionnaireItem) }
+
+      questionnaireItem.isRepeatedGroup -> emptyList()
+
+      else -> listOf(questionnaireItem.createQuestionnaireResponseItem())
+    }
+  }
+}
+
+private fun QuestionnaireResponse.Item.Builder.addMissingNestedResponseItems(
+  questionnaireItem: Questionnaire.Item
+) {
+  if (questionnaireItem.item.isEmpty()) return
+  if (questionnaireItem.type.value == Questionnaire.QuestionnaireItemType.Group) {
+    // Nested items under a non-repeated group, or under an instance of an unpacked repeated group
+    item = item.addMissingResponseItems(questionnaireItem.item).toMutableList()
+  } else {
+    // Nested items under each answer of a question
+    answer.forEach {
+      it.item = it.item.addMissingResponseItems(questionnaireItem.item).toMutableList()
+    }
+  }
+}
+
+/**
  * Packs repeated groups under the same questionnaire response item.
  *
  * Repeated groups need some massaging before the questionnaire view model can interpret them
@@ -75,10 +124,7 @@ private fun List<QuestionnaireResponse.Item.Builder>.packRepeatedGroups(
             .build()
         }
 
-      if (
-        questionnaireItem.type.value == Questionnaire.QuestionnaireItemType.Group &&
-          questionnaireItem.repeats?.value == true
-      ) {
+      if (questionnaireItem.isRepeatedGroup) {
         listOf(
           QuestionnaireResponse.Item.Builder(questionnaireItem.linkId.toBuilder()).apply {
             linkId = questionnaireItem.linkId.toBuilder()
@@ -169,3 +215,26 @@ internal val QuestionnaireResponse.launchTimestamp: DateTime?
     val extension = this.extension.firstOrNull { it.url == EXTENSION_LAST_LAUNCHED_TIMESTAMP }
     return extension?.value?.asDateTime()?.value
   }
+
+/**
+ * Splits this response item into one copy per answer, each holding only that answer and, as its own
+ * `item`, the items nested under it. SDC extraction handles a repeating question once per answer.
+ * The nested items are moved, not copied, so that expressions see each of them once.
+ */
+internal fun QuestionnaireResponse.Item.splitByAnswer(): List<QuestionnaireResponse.Item> =
+  answer.map { singleAnswer ->
+    toBuilder()
+      .apply {
+        answer = mutableListOf(singleAnswer.toBuilder().apply { item = mutableListOf() })
+        item = singleAnswer.item.map { it.toBuilder() }.toMutableList()
+      }
+      .build()
+  }
+
+/**
+ * The child items of a question's response item. A question's child items belong under its answers
+ * (`answer.item`); a group's are directly in `item`. Those directly in `item` are returned only
+ * when no answer has any, for a response that puts a question's child items there anyway.
+ */
+internal fun QuestionnaireResponse.Item.itemsUnderAnswers(): List<QuestionnaireResponse.Item> =
+  answer.flatMap { it.item }.ifEmpty { item }

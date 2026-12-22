@@ -15,22 +15,27 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extensions.allocateIdVariableNames
+import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.findContainedBundle
 import dev.ohs.fhir.datacapture.extensions.findContainedResource
 import dev.ohs.fhir.datacapture.extensions.templateExtractBundleReference
 import dev.ohs.fhir.datacapture.extensions.templateExtractExtensions
 import dev.ohs.fhir.datacapture.extraction.DataExtractionException
+import dev.ohs.fhir.datacapture.extraction.ExtractionOutcome
+import dev.ohs.fhir.datacapture.extraction.InvalidExtractionInputException
+import dev.ohs.fhir.datacapture.extraction.OmittedCondition
+import dev.ohs.fhir.datacapture.extraction.allocateIds
+import dev.ohs.fhir.datacapture.extraction.evaluateEntryString
+import dev.ohs.fhir.datacapture.extraction.evaluateFullUrl
+import dev.ohs.fhir.datacapture.extraction.requireMatchingQuestionnaire
+import dev.ohs.fhir.datacapture.extraction.toBundleEntry
+import dev.ohs.fhir.datacapture.extraction.toOccurrences
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.Resource
-import dev.ohs.fhir.model.r4.String as FhirString
-import dev.ohs.fhir.model.r4.Uri
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -67,32 +72,45 @@ object TemplateExtractionEngine {
       questionnaire.item.any { item -> item.hasTemplateExtractExtensionRecursively() }
 
   /**
-   * Runs one template extraction pass for the provided questionnaire/response pair.
+   * Extracts resources from [questionnaireResponse] with its templates. A Questionnaire without
+   * templates yields an empty `Bundle`.
    *
-   * @throws IllegalArgumentException if the questionnaire does not declare template extraction, if
-   *   any declared template reference cannot be resolved to a contained resource, or if the
-   *   questionnaire response points to a different questionnaire URL.
-   * @throws DataExtractionException if template evaluation encounters a fatal extraction error
-   *   after preflight validation succeeds.
+   * @throws DataExtractionException if the response is for another Questionnaire, a template
+   *   reference does not resolve to a contained resource, or template evaluation fails fatally.
    */
-  fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle {
-    require(canExtract(questionnaire)) {
-      "Template-based extraction requires sdc-questionnaire-templateExtractBundle, sdc-questionnaire-templateExtract, or one of the item-level template extraction declarations."
-    }
+  fun extract(questionnaire: Questionnaire, questionnaireResponse: QuestionnaireResponse): Bundle =
+    extractWithOutcome(questionnaire, questionnaireResponse).bundle
 
-    val questionnaireReference = questionnaireResponse.questionnaire?.value
-    require(questionnaireReference == null || questionnaireReference == questionnaire.url?.value) {
-      "Mismatching Questionnaire ${questionnaire.url?.value} and QuestionnaireResponse (for Questionnaire $questionnaireReference)."
+  /**
+   * Like [extract], and also returns the conditional request headers of `templateExtract`
+   * extensions that were left out, see [ExtractionOutcome].
+   *
+   * @throws DataExtractionException like [extract]
+   */
+  fun extractWithOutcome(
+    questionnaire: Questionnaire,
+    questionnaireResponse: QuestionnaireResponse,
+  ): ExtractionOutcome {
+    requireMatchingQuestionnaire(questionnaire, questionnaireResponse)
+
+    if (!canExtract(questionnaire)) {
+      Logger.w(
+        "The Questionnaire does not declare template-based extraction. Returning an empty transaction bundle."
+      )
+      return ExtractionOutcome(Bundle(type = questionnaire.extractedBundleType()), emptyList())
     }
 
     val missingTemplateReferences = questionnaire.missingTemplateReferences()
-    require(missingTemplateReferences.isEmpty()) {
-      "Missing contained template resource(s): ${missingTemplateReferences.joinToString()}. Each template extraction reference must resolve before extraction starts."
+    if (missingTemplateReferences.isNotEmpty()) {
+      throw InvalidExtractionInputException(
+        "Missing contained template resource(s): ${missingTemplateReferences.joinToString()}. Each template extraction reference must resolve before extraction starts."
+      )
     }
 
+    val omittedConditions = mutableListOf<OmittedCondition>()
     try {
-      val rootVariables = allocateIdVariables(questionnaire.allocateIdVariableNames)
-      val rootScope =
+      val rootVariables = questionnaire.allocateIds()
+      val questionnaireContext =
         TemplateEvaluationScope(
           questionnaire = questionnaire,
           questionnaireResponse = questionnaireResponse,
@@ -104,12 +122,12 @@ object TemplateExtractionEngine {
       val rootBundleEntries =
         questionnaire.templateExtractBundleReference
           ?.let { templateReference ->
-            extractBundleTemplate(templateReference, rootScope, "Questionnaire")
+            extractBundleTemplate(templateReference, questionnaireContext, "Questionnaire")
           }
           .orEmpty()
       val entries =
         questionnaire.templateExtractExtensions.mapNotNull { definition ->
-          extractTemplate(definition, rootScope, "Questionnaire")
+          extractTemplate(definition, questionnaireContext, "Questionnaire", omittedConditions)
         }
       val traversedEntries =
         traverseQuestionnaireItems(
@@ -118,32 +136,31 @@ object TemplateExtractionEngine {
           questionnaireItems = questionnaire.item,
           responseItems = questionnaireResponse.item,
           inheritedVariables = rootVariables,
+          omittedConditions = omittedConditions,
         )
 
-      return Bundle(
-        type = questionnaire.extractedBundleType(),
-        entry = rootBundleEntries + entries + traversedEntries,
+      return ExtractionOutcome(
+        bundle =
+          Bundle(
+            type = questionnaire.extractedBundleType(),
+            entry = rootBundleEntries + entries + traversedEntries,
+          ),
+        omittedConditions = omittedConditions.toList(),
       )
     } catch (exception: DataExtractionException) {
       throw exception
+    } catch (exception: Exception) {
+      throw DataExtractionException(
+        "Template-based extraction failed: ${exception.message ?: "Unknown error"}",
+        exception,
+      )
     }
   }
 
   /**
-   * Walks the Questionnaire item tree in lockstep with the matching QuestionnaireResponse items.
-   *
-   * For the current sibling level, the response items are indexed by `linkId` so each Questionnaire
-   * item can retrieve its matching response items in constant time instead of scanning the full
-   * list repeatedly. This lookup is intentionally scoped to the current branch of the response
-   * tree: when recursion moves into child items, the child response items from that branch become
-   * the next input so nested extraction only sees the responses that belong to the current parent
-   * context.
-   *
-   * Each matched item is normalized into one or more extraction contexts to support repeated groups
-   * and repeating questions, item-level templates are evaluated for each logical occurrence, and
-   * any allocated `%variables` are carried forward to descendants. If multiple response items are
-   * found for a non-repeating Questionnaire item, extraction uses the first logical occurrence for
-   * direct extraction.
+   * Extracts the item-level templates of [questionnaireItems] and the items below them, once per
+   * occurrence (see [toOccurrences]) of their [responseItems], matched by `linkId`. Each
+   * occurrence's `extractAllocateId` variables are passed down to the items below it.
    */
   private fun traverseQuestionnaireItems(
     questionnaire: Questionnaire,
@@ -151,21 +168,21 @@ object TemplateExtractionEngine {
     questionnaireItems: List<Questionnaire.Item>,
     responseItems: List<QuestionnaireResponse.Item>,
     inheritedVariables: Map<String, Any?>,
+    omittedConditions: MutableList<OmittedCondition>,
   ): List<Bundle.Entry> {
     val responseItemsByLinkId = responseItems.groupBy { it.linkId.value }
     return questionnaireItems.flatMap { questionnaireItem ->
       val matchingResponseItems = responseItemsByLinkId[questionnaireItem.linkId.value].orEmpty()
       if (matchingResponseItems.isEmpty()) return@flatMap emptyList()
 
-      questionnaireItem.toExtractionContexts(matchingResponseItems).flatMap { extractionContext ->
-        val currentVariables =
-          inheritedVariables + allocateIdVariables(questionnaireItem.allocateIdVariableNames)
+      questionnaireItem.toOccurrences(matchingResponseItems).flatMap { occurrence ->
+        val currentVariables = inheritedVariables + questionnaireItem.allocateIds()
         val scope =
           TemplateEvaluationScope(
             questionnaire = questionnaire,
             questionnaireResponse = questionnaireResponse,
             questionnaireItem = questionnaireItem,
-            context = extractionContext.baseContext,
+            context = occurrence.baseContext,
             variables = currentVariables,
           )
 
@@ -175,6 +192,7 @@ object TemplateExtractionEngine {
               definition = definition,
               scope = scope,
               path = questionnaireItem.linkId.value ?: "Questionnaire.item",
+              omittedConditions = omittedConditions,
             )
           }
 
@@ -184,8 +202,9 @@ object TemplateExtractionEngine {
               questionnaire = questionnaire,
               questionnaireResponse = questionnaireResponse,
               questionnaireItems = questionnaireItem.item,
-              responseItems = extractionContext.childResponseItems,
+              responseItems = occurrence.childResponseItems,
               inheritedVariables = currentVariables,
+              omittedConditions = omittedConditions,
             )
           } else {
             emptyList()
@@ -200,6 +219,7 @@ object TemplateExtractionEngine {
     definition: TemplateExtractDefinition,
     scope: TemplateEvaluationScope,
     path: String,
+    omittedConditions: MutableList<OmittedCondition>,
   ): Bundle.Entry? {
     val templateResource =
       scope.questionnaire.findContainedResource(definition.templateReference)
@@ -229,7 +249,14 @@ object TemplateExtractionEngine {
     val resourceJson =
       processedResources.first().withResolvedResourceId(definition, templateId, scope, path)
     val extractedResource = FhirPathService.jsonToResource(resourceJson, path)
-    return createBundleEntry(definition, scope, path, resourceType, extractedResource)
+    return createBundleEntry(
+      definition,
+      scope,
+      path,
+      resourceType,
+      extractedResource,
+      omittedConditions,
+    )
   }
 
   private fun extractBundleTemplate(
@@ -279,10 +306,9 @@ object TemplateExtractionEngine {
   ): JsonObject {
     val mutable = toMutableMap()
     val evaluatedId =
-      definition.resourceIdExpression
-        ?.let { evaluateExpression(it, scope) }
-        ?.let { values -> FhirPathService.toStringValue(values, "$path.resourceId") }
-        ?.takeIf { it.isNotBlank() }
+      evaluateEntryString(definition.resourceIdExpression, "$path.resourceId") {
+        evaluateExpression(it, scope)
+      }
 
     if (evaluatedId != null) {
       mutable["id"] = JsonPrimitive(evaluatedId)
@@ -300,78 +326,21 @@ object TemplateExtractionEngine {
     path: String,
     resourceType: String,
     extractedResource: Resource,
+    omittedConditions: MutableList<OmittedCondition>,
   ): Bundle.Entry {
-    val resourceId = extractedResource.id
-    val fullUrl =
-      definition.fullUrlExpression
-        ?.let { evaluateExpression(it, scope) }
-        ?.let { values -> FhirPathService.toStringValue(values, "$path.fullUrl") }
-        ?.takeIf { it.isNotBlank() } ?: generateAllocatedFullUrl()
-
-    val requestUrl =
-      if (resourceId.isNullOrBlank()) {
-        resourceType
-      } else {
-        "$resourceType/$resourceId"
-      }
-
-    val requestBuilder =
-      Bundle.Entry.Request.Builder(
-        method =
-          Enumeration(
-            value =
-              if (resourceId.isNullOrBlank()) {
-                Bundle.HTTPVerb.Post
-              } else {
-                Bundle.HTTPVerb.Put
-              }
-          ),
-        url = Uri.Builder().apply { value = requestUrl },
-      )
-
-    definition.ifNoneMatchExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifNoneMatch") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifNoneMatch = FhirString.Builder().apply { value = it } }
-
-    definition.ifMatchExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifMatch") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifMatch = FhirString.Builder().apply { value = it } }
-
-    definition.ifNoneExistExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toStringValue(values, "$path.ifNoneExist") }
-      ?.takeIf { it.isNotBlank() }
-      ?.let { requestBuilder.ifNoneExist = FhirString.Builder().apply { value = it } }
-
-    definition.ifModifiedSinceExpression
-      ?.let { evaluateExpression(it, scope) }
-      ?.let { values -> FhirPathService.toInstantValue(values, "$path.ifModifiedSince") }
-      ?.let { instant -> requestBuilder.ifModifiedSince = instant.toBuilder() }
-
-    return Bundle.Entry(
-      fullUrl = Uri(value = fullUrl),
+    val evaluate = { expression: String -> evaluateExpression(expression, scope) }
+    return definition.entryExpressions.toBundleEntry(
       resource = extractedResource,
-      request = requestBuilder.build(),
+      resourceType = resourceType,
+      fullUrl = definition.entryExpressions.evaluateFullUrl(evaluate, path),
+      evaluate = evaluate,
+      path = path,
+      onOmittedCondition = omittedConditions::add,
     )
   }
 
   private fun evaluateExpression(expression: String, scope: TemplateEvaluationScope): List<Any> =
-    FhirPathService.evaluate(
-      expression = expression,
-      resource = scope.fhirPathEvaluationContext(),
-      variables = scope.fhirPathVariables(),
-    )
-
-  @OptIn(ExperimentalUuidApi::class)
-  private fun allocateIdVariables(variableNames: List<String>): Map<String, Any?> =
-    variableNames.associateWith { generateAllocatedFullUrl() }
-
-  @OptIn(ExperimentalUuidApi::class)
-  private fun generateAllocatedFullUrl(): String = "urn:uuid:${Uuid.random()}"
+    scope.evaluateFhirPath(expression)
 }
 
 /** Returns `true` when this questionnaire item subtree declares template extraction anywhere. */

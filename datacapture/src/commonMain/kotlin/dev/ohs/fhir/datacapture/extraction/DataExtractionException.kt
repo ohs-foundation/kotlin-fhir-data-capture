@@ -16,5 +16,12 @@
 package dev.ohs.fhir.datacapture.extraction
 
 /** Public extraction failure type for implementers to catch and handle. */
-class DataExtractionException(message: String, cause: Throwable? = null) :
+open class DataExtractionException(message: String, cause: Throwable? = null) :
   RuntimeException(message, cause)
+
+/**
+ * The Questionnaire or QuestionnaireResponse is invalid for extraction, e.g. several answers for a
+ * single-value element. Unlike other extraction errors, which skip only the affected resource or
+ * value, this fails the whole extraction.
+ */
+internal class InvalidExtractionInputException(message: String) : DataExtractionException(message)

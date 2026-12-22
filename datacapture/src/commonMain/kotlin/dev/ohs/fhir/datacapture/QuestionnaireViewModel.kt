@@ -26,6 +26,7 @@ import dev.ohs.fhir.datacapture.extensions.EXTENSION_LAST_LAUNCHED_TIMESTAMP
 import dev.ohs.fhir.datacapture.extensions.EntryMode
 import dev.ohs.fhir.datacapture.extensions.FhirR4Boolean
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
+import dev.ohs.fhir.datacapture.extensions.addMissingResponseItems
 import dev.ohs.fhir.datacapture.extensions.allItems
 import dev.ohs.fhir.datacapture.extensions.calculatedExpression
 import dev.ohs.fhir.datacapture.extensions.copyNestedItemsToChildlessAnswers
@@ -164,21 +165,20 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           )
         }
 
-        val questionnaireResponseInput =
+        questionnaireResponseDraft =
           jsonR4.decodeFromString(
             readFileContent(state[EXTRA_QUESTIONNAIRE_RESPONSE_JSON_URI]!! as String)
           ) as QuestionnaireResponse
-        checkQuestionnaireResponse(questionnaire, questionnaireResponseInput)
-        questionnaireResponseDraft = questionnaireResponseInput.withMissingResponseItems()
+
+        checkQuestionnaireResponse(questionnaire, questionnaireResponseDraft)
       }
 
       state.contains(EXTRA_QUESTIONNAIRE_RESPONSE_JSON_STRING) -> {
         val questionnaireResponseJson: String =
           state[EXTRA_QUESTIONNAIRE_RESPONSE_JSON_STRING] as String
-        val questionnaireResponseInput =
+        questionnaireResponseDraft =
           jsonR4.decodeFromString(questionnaireResponseJson) as QuestionnaireResponse
-        checkQuestionnaireResponse(questionnaire, questionnaireResponseInput)
-        questionnaireResponseDraft = questionnaireResponseInput.withMissingResponseItems()
+        checkQuestionnaireResponse(questionnaire, questionnaireResponseDraft)
       }
 
       else -> {
@@ -219,6 +219,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
               }
             )
 
+          addMissingResponseItems(this@QuestionnaireViewModel.questionnaire)
           packRepeatedGroups(this@QuestionnaireViewModel.questionnaire)
         }
         .build()
@@ -458,62 +459,6 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
 
   private val questionnaireResponseItemValidator: QuestionnaireResponseItemValidator =
     QuestionnaireResponseItemValidator(expressionEvaluator)
-
-  /** Returns a copy of this response with [addMissingResponseItems] applied to its items. */
-  private fun QuestionnaireResponse.withMissingResponseItems(): QuestionnaireResponse =
-    toBuilder()
-      .apply {
-        item =
-          addMissingResponseItems(
-              this@QuestionnaireViewModel.questionnaire.item,
-              this@withMissingResponseItems.item,
-            )
-            .map { it.toBuilder() }
-            .toMutableList()
-      }
-      .build()
-
-  /**
-   * Returns `responseItems` with empty [QuestionnaireResponse.Item]s added so that each
-   * [Questionnaire.Item] in `questionnaireItems` has at least one corresponding
-   * [QuestionnaireResponse.Item]. This is because user-provided [QuestionnaireResponse] might not
-   * contain answers to unanswered or disabled questions. The result follows the order of
-   * `questionnaireItems`. This function should only be used for unpacked questionnaire.
-   */
-  @VisibleForTesting
-  internal fun addMissingResponseItems(
-    questionnaireItems: List<Questionnaire.Item>,
-    responseItems: List<QuestionnaireResponse.Item>,
-  ): List<QuestionnaireResponse.Item> {
-    // To associate the linkId to QuestionnaireResponse.Item, do not use associateBy().
-    // Instead, use groupBy().
-    // This is because a questionnaire response may have multiple
-    // QuestionnaireResponseItemComponents with the same linkId.
-    val responseItemMap = responseItems.groupBy { it.linkId }
-
-    return questionnaireItems.flatMap { questionnaireItem ->
-      val existingResponseItems = responseItemMap[questionnaireItem.linkId]
-      when {
-        existingResponseItems.isNullOrEmpty() ->
-          listOf(questionnaireItem.createQuestionnaireResponseItem().build())
-
-        questionnaireItem.type.value == Questionnaire.QuestionnaireItemType.Group ->
-          existingResponseItems.map { responseItem ->
-            responseItem
-              .toBuilder()
-              .apply {
-                item =
-                  addMissingResponseItems(questionnaireItem.item, responseItem.item)
-                    .map { it.toBuilder() }
-                    .toMutableList()
-              }
-              .build()
-          }
-
-        else -> existingResponseItems
-      }
-    }
-  }
 
   /**
    * Returns current [QuestionnaireResponse] captured by the UI which includes answers of enabled
