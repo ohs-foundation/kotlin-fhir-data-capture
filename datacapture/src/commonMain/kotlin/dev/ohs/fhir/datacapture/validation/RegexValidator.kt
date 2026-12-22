@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture.validation
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.extensions.entryFormat
+import dev.ohs.fhir.datacapture.extensions.primitiveValueAsString
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -42,11 +43,11 @@ internal object RegexValidator :
     predicate =
       predicate@{ constraintValue: Extension.Value, answer: QuestionnaireResponse.Item.Answer ->
         val regex = constraintValue.asString()?.value?.value
-        if (regex == null || answer.value == null) {
+        val answerString = answer.primitiveValueAsString
+        if (regex == null || answerString == null) {
           return@predicate false
         }
         try {
-          val answerString = answer.value!!.asString()?.value?.value ?: ""
           !regex.toRegex().matches(answerString)
         } catch (e: IllegalArgumentException) {
           Logger.w("Can't parse regex: $regex", e)
