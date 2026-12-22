@@ -81,6 +81,30 @@ class QuestionnaireViewModelTest {
     assertEquals(listOf(2, 10), viewModel.doubledInEachInstance())
   }
 
+  @Test
+  fun calculatedExpression_referencingItsOwnItem_shouldLoad() = runTest {
+    val viewModel =
+      QuestionnaireViewModel(
+        mapOf(EXTRA_QUESTIONNAIRE_JSON_STRING to SELF_REFERENCING_QUESTIONNAIRE),
+        DataCaptureConfig(),
+      )
+    viewModel.questionnaireStateFlow.first { it.displayMode !is DisplayMode.InitMode }
+
+    assertEquals(
+      4,
+      viewModel
+        .getQuestionnaireResponse()
+        .item
+        .single { it.linkId == FhirR4String(value = "x") }
+        .answer
+        .single()
+        .value
+        ?.asInteger()
+        ?.value
+        ?.value,
+    )
+  }
+
   private fun repeatedGroupViewModel() =
     QuestionnaireViewModel(
       mapOf(
@@ -175,6 +199,37 @@ class QuestionnaireViewModelTest {
                     "valueExpression": { "language": "text/fhirpath", "expression": "%qty * 2" }
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+
+    /** `x` is twice `a`, and only calculated while `x` is unanswered. */
+    val SELF_REFERENCING_QUESTIONNAIRE =
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "a",
+            "text": "A",
+            "type": "integer",
+            "initial": [{ "valueInteger": 2 }]
+          },
+          {
+            "linkId": "x",
+            "text": "X",
+            "type": "integer",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                "valueExpression": {
+                  "language": "text/fhirpath",
+                  "expression": "iif(%resource.repeat(item).where(linkId='x').answer.empty(), %resource.repeat(item).where(linkId='a').answer.value * 2, {})"
+                }
               }
             ]
           }

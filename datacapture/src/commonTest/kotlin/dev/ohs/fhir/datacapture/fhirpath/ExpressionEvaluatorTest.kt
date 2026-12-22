@@ -21,6 +21,7 @@ import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 
@@ -318,5 +319,60 @@ class ExpressionEvaluatorTest {
   @Test
   fun evaluateCalculatedExpression_ancestorVariableContextShouldBeTheGroupInstance() = runTest {
     assertEquals(listOf(listOf(2), listOf(4)), calculatedValuesInEachInstance("doubled"))
+  }
+
+  /** A questionnaire of integer items, each calculated from the expression given for its linkId. */
+  private fun calculatedItemsQuestionnaire(
+    vararg expressions: Pair<String, String>
+  ): Questionnaire =
+    json.decodeFromString(
+      Questionnaire.serializer(),
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          ${expressions.joinToString { (linkId, expression) ->
+      """
+            {
+              "linkId": "$linkId",
+              "type": "integer",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                  "valueExpression": { "language": "text/fhirpath", "expression": "$expression" }
+                }
+              ]
+            }
+            """
+    }}
+        ]
+      }
+      """,
+    )
+
+  private fun answerTo(linkId: String) =
+    "%resource.repeat(item).where(linkId='$linkId').answer.value"
+
+  @Test
+  fun detectExpressionCyclicDependency_itemReferencingItself_shouldNotThrow() {
+    val questionnaire =
+      calculatedItemsQuestionnaire("x" to "iif(${answerTo("x")}.empty(), ${answerTo("a")} * 2, {})")
+
+    ExpressionEvaluator(questionnaire, QuestionnaireResponse(status = Enumeration()))
+      .detectExpressionCyclicDependency(questionnaire.item)
+  }
+
+  @Test
+  fun detectExpressionCyclicDependency_itemsReferencingEachOther_shouldThrowWithTheirLinkIds() {
+    val questionnaire =
+      calculatedItemsQuestionnaire("a" to "${answerTo("b")} * 2", "b" to "${answerTo("a")} * 2")
+
+    val exception =
+      assertFailsWith<IllegalStateException> {
+        ExpressionEvaluator(questionnaire, QuestionnaireResponse(status = Enumeration()))
+          .detectExpressionCyclicDependency(questionnaire.item)
+      }
+    assertEquals("a and b have cyclic dependency in expression based extension", exception.message)
   }
 }

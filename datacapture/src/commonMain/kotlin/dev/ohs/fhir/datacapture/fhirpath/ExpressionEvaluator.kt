@@ -124,12 +124,13 @@ internal class ExpressionEvaluator(
       .run {
         forEach { current ->
           // no calculable item depending on current item should be used as dependency into current
-          // item
-          this.forEach { dependent ->
-            check(!(current.isReferencedBy(dependent) && dependent.isReferencedBy(current))) {
-              "${current.linkId} and ${dependent.linkId} have cyclic dependency in expression based extension"
+          // item. An item may reference itself, for example to only calculate while unanswered.
+          this.filter { it !== current }
+            .forEach { dependent ->
+              check(!(current.isReferencedBy(dependent) && dependent.isReferencedBy(current))) {
+                "${current.linkId.value} and ${dependent.linkId.value} have cyclic dependency in expression based extension"
+              }
             }
-          }
         }
       }
   }
