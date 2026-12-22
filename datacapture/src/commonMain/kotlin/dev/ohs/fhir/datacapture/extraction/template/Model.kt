@@ -15,29 +15,25 @@
  */
 package dev.ohs.fhir.datacapture.extraction.template
 
-import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.normalizedVariableName
+import dev.ohs.fhir.datacapture.extraction.EntryExpressions
+import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.putExtractionVariables
+import dev.ohs.fhir.datacapture.fhirpath.replaceResourceEnvironmentVariable
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlinx.serialization.json.JsonArray
 
 /**
- * Parsed view of the `sdc-questionnaire-templateExtract` complex extension.
- *
- * In SDC this extension points to a contained resource template and can optionally supply
- * expressions for `Bundle.entry.fullUrl`, the extracted resource id, and conditional
- * `Bundle.entry.request` metadata that should be populated when the output transaction Bundle is
- * assembled:
- * https://build.fhir.org/ig/HL7/sdc/en/StructureDefinition-sdc-questionnaire-templateExtract.html
+ * A parsed `sdc-questionnaire-templateExtract` extension: [templateReference] points to a contained
+ * resource template. [resourceIdExpression] gives the extracted resource's id, and
+ * [entryExpressions] its entry's `fullUrl` and conditional request headers:
+ * https://hl7.org/fhir/uv/sdc/STU4/StructureDefinition-sdc-questionnaire-templateExtract.html
  */
 internal data class TemplateExtractDefinition(
   val templateReference: String,
-  val fullUrlExpression: String? = null,
   val resourceIdExpression: String? = null,
-  val ifNoneMatchExpression: String? = null,
-  val ifModifiedSinceExpression: String? = null,
-  val ifMatchExpression: String? = null,
-  val ifNoneExistExpression: String? = null,
+  val entryExpressions: EntryExpressions = EntryExpressions(),
 )
 
 /** Parsed expression attached to a template node. */
@@ -101,55 +97,20 @@ internal fun TemplateEvaluationScope.fhirPathEvaluationContext(): Any =
 
 /** Builds the FHIRPath variable map exposed to template extraction expressions. */
 internal fun TemplateEvaluationScope.fhirPathVariables(): Map<String, Any?> = buildMap {
-  val baseContext = fhirPathEvaluationContext()
   putAll(variables)
-  put("resource", questionnaireResponse)
-  put("context", baseContext)
-  put("questionnaire", questionnaire)
-  questionnaireItem?.let { put("qItem", it) }
+  putExtractionVariables(questionnaire, questionnaireResponse, questionnaireItem)
 }
-
-/** A single logical occurrence of a questionnaire item for extraction purposes. */
-internal data class ItemExtractionContext(
-  val baseContext: QuestionnaireResponse.Item,
-  val childResponseItems: List<QuestionnaireResponse.Item>,
-)
 
 /**
- * Normalizes a questionnaire item into the logical extraction units defined by SDC.
+ * Evaluates a template FHIRPath [expression] in this scope.
  *
- * Repeating groups produce one context per repeated group instance, while repeating non-group
- * questions produce one synthetic context per answer so item-level templates behave like "extract
- * once per answer" instead of "extract once per response item".
+ * The expression is evaluated against [fhirPathEvaluationContext], which is also what `%context`
+ * resolves to; `%resource` is the whole QuestionnaireResponse, see
+ * [replaceResourceEnvironmentVariable].
  */
-internal fun Questionnaire.Item.toExtractionContexts(
-  matchingResponseItems: List<QuestionnaireResponse.Item>
-): List<ItemExtractionContext> {
-  if (matchingResponseItems.isEmpty()) return emptyList()
-
-  if (isRepeatedGroup) {
-    return matchingResponseItems.map { responseItem ->
-      ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
-    }
-  }
-
-  val responseItem = matchingResponseItems.first()
-  if (repeats?.value == true) {
-    return responseItem.answer.map { responseAnswer ->
-      val syntheticItem =
-        responseItem
-          .toBuilder()
-          .apply {
-            answer = mutableListOf(responseAnswer.toBuilder())
-            item = responseAnswer.item.map { child -> child.toBuilder() }.toMutableList()
-          }
-          .build()
-
-      ItemExtractionContext(baseContext = syntheticItem, childResponseItems = responseAnswer.item)
-    }
-  }
-
-  return listOf(
-    ItemExtractionContext(baseContext = responseItem, childResponseItems = responseItem.item)
+internal fun TemplateEvaluationScope.evaluateFhirPath(expression: String): List<Any> =
+  FhirPathService.evaluate(
+    expression = expression.replaceResourceEnvironmentVariable(),
+    resource = fhirPathEvaluationContext(),
+    variables = fhirPathVariables(),
   )
-}

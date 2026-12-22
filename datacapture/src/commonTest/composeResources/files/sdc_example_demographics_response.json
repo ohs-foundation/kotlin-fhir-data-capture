@@ -1,0 +1,60 @@
+{
+  "resourceType": "QuestionnaireResponse",
+  "questionnaire": "http://hl7.org/fhir/uv/sdc/Questionnaire/demographics|4.0.0",
+  "status": "completed",
+  "item": [
+    { "linkId": "patient.id", "answer": [ { "valueString": "p1" } ] },
+    { "linkId": "patient.birthDate", "answer": [ { "valueDate": "1980-03-04" } ] },
+    {
+      "linkId": "patient.name",
+      "item": [
+        { "linkId": "patient.name.family", "answer": [ { "valueString": "Doe" } ] },
+        { "linkId": "patient.name.given", "answer": [ { "valueString": "Jane" }, { "valueString": "Ann" } ] }
+      ]
+    },
+    {
+      "linkId": "patient.name",
+      "item": [
+        { "linkId": "patient.name.family", "answer": [ { "valueString": "Smith" } ] },
+        { "linkId": "patient.name.given", "answer": [ { "valueString": "Jane" } ] }
+      ]
+    },
+    {
+      "linkId": "relative",
+      "item": [
+        { "linkId": "relative.id", "answer": [ { "valueString": "r1" } ] },
+        {
+          "linkId": "relative.relationship",
+          "answer": [
+            { "valueCoding": { "system": "http://terminology.hl7.org/CodeSystem/v3-RoleCode", "code": "MTH" } }
+          ]
+        },
+        {
+          "linkId": "relative.name",
+          "item": [
+            { "linkId": "relative.name.family", "answer": [ { "valueString": "Doe" } ] },
+            { "linkId": "relative.name.given", "answer": [ { "valueString": "Mary" } ] }
+          ]
+        }
+      ]
+    },
+    {
+      "linkId": "relative",
+      "item": [
+        {
+          "linkId": "relative.relationship",
+          "answer": [
+            { "valueCoding": { "system": "http://terminology.hl7.org/CodeSystem/v3-RoleCode", "code": "FTH" } }
+          ]
+        },
+        {
+          "linkId": "relative.name",
+          "item": [
+            { "linkId": "relative.name.family", "answer": [ { "valueString": "Doe" } ] },
+            { "linkId": "relative.name.given", "answer": [ { "valueString": "John" } ] }
+          ]
+        }
+      ]
+    }
+  ]
+}

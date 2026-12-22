@@ -61,11 +61,8 @@ internal class TemplateTreeProcessor {
 
     extensionState.controls.valueExpression?.let { valueExpression ->
       return scopedContexts.flatMap { scopedContext ->
-        FhirPathService.evaluate(
-            expression = valueExpression.expression,
-            resource = scopedContext.fhirPathEvaluationContext(),
-            variables = scopedContext.fhirPathVariables(),
-          )
+        scopedContext
+          .evaluateFhirPath(valueExpression.expression)
           .map { value -> FhirPathService.toJsonElement(value, path) }
           .mapNotNull { value ->
             if (value is JsonObject) {
@@ -227,12 +224,7 @@ internal class TemplateTreeProcessor {
 
     return scopedContexts.flatMap { scopedContext ->
       extensionState.controls.valueExpression?.let { valueExpression ->
-        val results =
-          FhirPathService.evaluate(
-            expression = valueExpression.expression,
-            resource = scopedContext.fhirPathEvaluationContext(),
-            variables = scopedContext.fhirPathVariables(),
-          )
+        val results = scopedContext.evaluateFhirPath(valueExpression.expression)
         if (results.isEmpty()) {
           emptyList()
         } else {
@@ -260,12 +252,7 @@ internal class TemplateTreeProcessor {
     path: String,
   ): List<TemplateEvaluationScope> {
     if (expression == null) return listOf(scope)
-    val results =
-      FhirPathService.evaluate(
-        expression = expression.expression,
-        resource = scope.fhirPathEvaluationContext(),
-        variables = scope.fhirPathVariables(),
-      )
+    val results = scope.evaluateFhirPath(expression.expression)
     if (results.isEmpty()) return emptyList()
     return results.map { result ->
       scope.withContext(

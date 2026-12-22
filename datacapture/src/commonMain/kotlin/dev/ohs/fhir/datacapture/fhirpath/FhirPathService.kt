@@ -27,17 +27,27 @@ import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.fhirpath.types.FhirPathQuantity
 import dev.ohs.fhir.fhirpath.types.FhirPathTime
 import dev.ohs.fhir.model.r4.Address
+import dev.ohs.fhir.model.r4.Age
 import dev.ohs.fhir.model.r4.Annotation
 import dev.ohs.fhir.model.r4.Attachment
+import dev.ohs.fhir.model.r4.Base64Binary
 import dev.ohs.fhir.model.r4.Boolean as FhirBoolean
 import dev.ohs.fhir.model.r4.Canonical
 import dev.ohs.fhir.model.r4.Code
 import dev.ohs.fhir.model.r4.CodeableConcept
 import dev.ohs.fhir.model.r4.Coding
+import dev.ohs.fhir.model.r4.ContactDetail
 import dev.ohs.fhir.model.r4.ContactPoint
+import dev.ohs.fhir.model.r4.Contributor
+import dev.ohs.fhir.model.r4.Count
+import dev.ohs.fhir.model.r4.DataRequirement
 import dev.ohs.fhir.model.r4.Date
 import dev.ohs.fhir.model.r4.DateTime
 import dev.ohs.fhir.model.r4.Decimal
+import dev.ohs.fhir.model.r4.Distance
+import dev.ohs.fhir.model.r4.Dosage
+import dev.ohs.fhir.model.r4.Duration
+import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.FhirDateTime
 import dev.ohs.fhir.model.r4.HumanName
 import dev.ohs.fhir.model.r4.Id
@@ -45,21 +55,35 @@ import dev.ohs.fhir.model.r4.Identifier
 import dev.ohs.fhir.model.r4.Instant
 import dev.ohs.fhir.model.r4.Integer
 import dev.ohs.fhir.model.r4.Markdown
+import dev.ohs.fhir.model.r4.Meta
+import dev.ohs.fhir.model.r4.Money
 import dev.ohs.fhir.model.r4.Oid
+import dev.ohs.fhir.model.r4.ParameterDefinition
 import dev.ohs.fhir.model.r4.Period
 import dev.ohs.fhir.model.r4.PositiveInt
 import dev.ohs.fhir.model.r4.Quantity
+import dev.ohs.fhir.model.r4.Range
+import dev.ohs.fhir.model.r4.Ratio
 import dev.ohs.fhir.model.r4.Reference
+import dev.ohs.fhir.model.r4.RelatedArtifact
 import dev.ohs.fhir.model.r4.Resource
+import dev.ohs.fhir.model.r4.SampledData
+import dev.ohs.fhir.model.r4.Signature
 import dev.ohs.fhir.model.r4.String as FhirString
 import dev.ohs.fhir.model.r4.Time
+import dev.ohs.fhir.model.r4.Timing
+import dev.ohs.fhir.model.r4.TriggerDefinition
+import dev.ohs.fhir.model.r4.UnsignedInt
 import dev.ohs.fhir.model.r4.Uri
 import dev.ohs.fhir.model.r4.Url
+import dev.ohs.fhir.model.r4.UsageContext
 import dev.ohs.fhir.model.r4.Uuid
+import kotlin.reflect.KClass
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime as KotlinLocalTime
 import kotlinx.datetime.YearMonth
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -78,24 +102,53 @@ internal object FhirPathService {
   /**
    * Evaluates the [expression] on the [resource] with optional [variables].
    *
+   * An expression that fails to evaluate, including one that uses a function the engine does not
+   * implement, is logged and returns an empty list, as if it had no result.
+   *
    * @param expression The FHIRPath expression to evaluate.
    * @param resource The FHIR base value to evaluate the expression against.
    * @param variables Optional map of variables to use during evaluation.
-   * @return The list of evaluation results.
+   * @return The list of evaluation results; empty when evaluation fails.
    */
   fun evaluate(
     expression: String,
     resource: Any,
     variables: Map<String, Any?> = emptyMap(),
   ): List<Any> =
-    runCatching { r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList() }
+    runCatching { evaluateOrThrow(expression, resource, variables) }
       .onFailure { throwable ->
+        val cause = (throwable as? DataExtractionException)?.cause ?: throwable
         Logger.e(
-          "Failed to evaluate FHIRPath expression '$expression': ${throwable.message ?: "Unknown error"}",
-          throwable,
+          "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
+          cause,
         )
       }
       .getOrElse { emptyList() }
+
+  /**
+   * Evaluates the [expression] like [evaluate], but fails when it cannot be evaluated.
+   *
+   * @throws DataExtractionException if the evaluation fails, including for a function the engine
+   *   does not implement. Any other [Error] (e.g. StackOverflowError) is not caught.
+   */
+  private fun evaluateOrThrow(
+    expression: String,
+    resource: Any,
+    variables: Map<String, Any?> = emptyMap(),
+  ): List<Any> =
+    try {
+      r4FhirPathEngine.evaluateExpression(expression, resource, variables).toList()
+    } catch (exception: Exception) {
+      throw evaluationException(expression, exception)
+    } catch (error: NotImplementedError) {
+      throw evaluationException(expression, error)
+    }
+
+  private fun evaluationException(expression: String, cause: Throwable) =
+    DataExtractionException(
+      "Failed to evaluate FHIRPath expression '$expression': ${cause.message ?: "Unknown error"}",
+      cause,
+    )
 
   /** Converts the FHIRPath evaluation [result] to a boolean. */
   fun convertToBoolean(result: List<Any>): Boolean {
@@ -276,9 +329,11 @@ internal object FhirPathService {
   /**
    * Converts evaluated FHIRPath results into the singular string form used by request metadata.
    *
-   * Template directives such as `resourceId`, `fullUrl`, and conditional request headers are
-   * singular by contract. If evaluation returns multiple values, extraction keeps only the first so
-   * bundle assembly can continue deterministically.
+   * The `resourceId`, `fullUrl` and conditional request header expressions of `templateExtract` and
+   * `definitionExtract` are singular. If evaluation returns multiple values, only the first is
+   * kept.
+   *
+   * @throws DataExtractionException if the first value is not string-like
    */
   internal fun toStringValue(values: List<Any>, path: String): String? {
     if (values.isEmpty()) return null
@@ -309,6 +364,8 @@ internal object FhirPathService {
       is Canonical,
       is Code,
       is Markdown,
+      is Instant,
+      is UnsignedInt,
       is Id,
       is Oid,
       is Uuid -> convertToString(listOf(firstValue))
@@ -325,6 +382,8 @@ internal object FhirPathService {
    *
    * The extractor requires a timezone-aware timestamp so the generated transaction bundle carries
    * an unambiguous HTTP date value.
+   *
+   * @throws DataExtractionException if the value is not such a timestamp
    */
   internal fun toInstantValue(values: List<Any>, path: String): Instant? {
     val value = toStringValue(values, path)?.takeIf { it.isNotBlank() } ?: return null
@@ -332,7 +391,7 @@ internal object FhirPathService {
       Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$")
     if (!instantRegex.matches(value)) {
       throw DataExtractionException(
-        "Expression for '$path' must resolve to an instant with timezone information. Found '$value'."
+        "Expression for '$path' must resolve to an instant with timezone information."
       )
     }
     return Instant(value = FhirDateTime.fromString(value))
@@ -342,7 +401,9 @@ internal object FhirPathService {
    * Rehydrates a processed JSON object back into a typed Kotlin FHIR [Resource].
    *
    * This is the final structural validation pass for one extracted resource before it is attached
-   * to the output transaction bundle.
+   * to the output transaction bundle. It delegates to the shared generated `Resource` polymorphic
+   * serializer from the model dependency, so any R4 resource type exposed by that model is
+   * supported here.
    */
   internal fun jsonToResource(resourceJson: JsonObject, path: String): Resource =
     try {
@@ -401,6 +462,8 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
 
     is FhirPathDecimal -> JsonPrimitive(value.asBigDecimal().toPlainString())
 
+    is BigDecimal -> JsonPrimitive(value.toPlainString())
+
     is FhirPathDate,
     is FhirPathDateTime,
     is FhirPathTime -> JsonPrimitive(convertToString(listOf(value)))
@@ -436,6 +499,12 @@ private fun FhirPathService.primitiveJsonElementOrNull(value: Any): JsonElement?
     is Oid -> JsonPrimitive(value.value)
 
     is Uuid -> JsonPrimitive(value.value)
+
+    is UnsignedInt -> JsonPrimitive(value.value)
+
+    is Base64Binary -> JsonPrimitive(value.value)
+
+    is Instant -> JsonPrimitive(value.value?.toString())
 
     else -> null
   }
@@ -474,18 +543,97 @@ private fun BigDecimal.toWholeSecondsAndNanoseconds(): Pair<Int, Int> {
 }
 
 private fun structuredJsonElementOrNull(json: Json, value: Any): JsonElement? =
-  when (value) {
-    is Quantity -> json.encodeToJsonElement(Quantity.serializer(), value)
-    is Coding -> json.encodeToJsonElement(Coding.serializer(), value)
-    is CodeableConcept -> json.encodeToJsonElement(CodeableConcept.serializer(), value)
-    is Reference -> json.encodeToJsonElement(Reference.serializer(), value)
-    is Attachment -> json.encodeToJsonElement(Attachment.serializer(), value)
-    is Identifier -> json.encodeToJsonElement(Identifier.serializer(), value)
-    is HumanName -> json.encodeToJsonElement(HumanName.serializer(), value)
-    is Address -> json.encodeToJsonElement(Address.serializer(), value)
-    is ContactPoint -> json.encodeToJsonElement(ContactPoint.serializer(), value)
-    is Period -> json.encodeToJsonElement(Period.serializer(), value)
-    is Annotation -> json.encodeToJsonElement(Annotation.serializer(), value)
-    is Resource -> json.encodeToJsonElement(Resource.serializer(), value)
-    else -> null
+  if (value is Resource) {
+    json.encodeToJsonElement(Resource.serializer(), value)
+  } else {
+    FHIR_DATA_TYPES.firstOrNull { it.serializer != null && it.isTypeOf(value) }?.encode(json, value)
   }
+
+/**
+ * A FHIR data type that kotlin-fhir models: its class, its FHIR type [name] and, for a complex
+ * type, its [serializer]. The name is stated rather than read from the class name, which a minifier
+ * such as R8 renames.
+ */
+private class FhirDataType<T : Any>(
+  private val type: KClass<T>,
+  val name: String,
+  val serializer: KSerializer<T>? = null,
+) {
+  fun isTypeOf(value: Any): Boolean = type.isInstance(value)
+
+  /** [value], which [isTypeOf], as JSON. Only for a complex type. */
+  fun encode(json: Json, value: Any): JsonElement {
+    @Suppress("UNCHECKED_CAST")
+    return json.encodeToJsonElement(checkNotNull(serializer), value as T)
+  }
+}
+
+/**
+ * The FHIR data types that extraction converts values to and from. A value takes the first type it
+ * is an instance of, so keep a class before any class it extends.
+ */
+private val FHIR_DATA_TYPES: List<FhirDataType<*>> =
+  listOf(
+    FhirDataType(FhirString::class, "String"),
+    FhirDataType(FhirBoolean::class, "Boolean"),
+    FhirDataType(Integer::class, "Integer"),
+    FhirDataType(PositiveInt::class, "PositiveInt"),
+    FhirDataType(UnsignedInt::class, "UnsignedInt"),
+    FhirDataType(Decimal::class, "Decimal"),
+    FhirDataType(Date::class, "Date"),
+    FhirDataType(DateTime::class, "DateTime"),
+    FhirDataType(Time::class, "Time"),
+    FhirDataType(Instant::class, "Instant"),
+    FhirDataType(Uri::class, "Uri"),
+    FhirDataType(Url::class, "Url"),
+    FhirDataType(Canonical::class, "Canonical"),
+    FhirDataType(Code::class, "Code"),
+    FhirDataType(Markdown::class, "Markdown"),
+    FhirDataType(Id::class, "Id"),
+    FhirDataType(Oid::class, "Oid"),
+    FhirDataType(Uuid::class, "Uuid"),
+    FhirDataType(Quantity::class, "Quantity", Quantity.serializer()),
+    FhirDataType(Coding::class, "Coding", Coding.serializer()),
+    FhirDataType(CodeableConcept::class, "CodeableConcept", CodeableConcept.serializer()),
+    FhirDataType(Reference::class, "Reference", Reference.serializer()),
+    FhirDataType(Attachment::class, "Attachment", Attachment.serializer()),
+    FhirDataType(Identifier::class, "Identifier", Identifier.serializer()),
+    FhirDataType(HumanName::class, "HumanName", HumanName.serializer()),
+    FhirDataType(Address::class, "Address", Address.serializer()),
+    FhirDataType(ContactPoint::class, "ContactPoint", ContactPoint.serializer()),
+    FhirDataType(Period::class, "Period", Period.serializer()),
+    FhirDataType(Annotation::class, "Annotation", Annotation.serializer()),
+    FhirDataType(Age::class, "Age", Age.serializer()),
+    FhirDataType(Count::class, "Count", Count.serializer()),
+    FhirDataType(Distance::class, "Distance", Distance.serializer()),
+    FhirDataType(Duration::class, "Duration", Duration.serializer()),
+    FhirDataType(Money::class, "Money", Money.serializer()),
+    FhirDataType(Range::class, "Range", Range.serializer()),
+    FhirDataType(Ratio::class, "Ratio", Ratio.serializer()),
+    FhirDataType(SampledData::class, "SampledData", SampledData.serializer()),
+    FhirDataType(Signature::class, "Signature", Signature.serializer()),
+    FhirDataType(Timing::class, "Timing", Timing.serializer()),
+    FhirDataType(Meta::class, "Meta", Meta.serializer()),
+    FhirDataType(Dosage::class, "Dosage", Dosage.serializer()),
+    FhirDataType(ContactDetail::class, "ContactDetail", ContactDetail.serializer()),
+    FhirDataType(Contributor::class, "Contributor", Contributor.serializer()),
+    FhirDataType(DataRequirement::class, "DataRequirement", DataRequirement.serializer()),
+    FhirDataType(Expression::class, "Expression", Expression.serializer()),
+    FhirDataType(
+      ParameterDefinition::class,
+      "ParameterDefinition",
+      ParameterDefinition.serializer(),
+    ),
+    FhirDataType(RelatedArtifact::class, "RelatedArtifact", RelatedArtifact.serializer()),
+    FhirDataType(TriggerDefinition::class, "TriggerDefinition", TriggerDefinition.serializer()),
+    FhirDataType(UsageContext::class, "UsageContext", UsageContext.serializer()),
+  )
+
+/** The FHIR data type names, as they end the variant names of a choice element (`value[x]`). */
+internal val FHIR_DATA_TYPE_NAMES: Set<String> = FHIR_DATA_TYPES.mapTo(mutableSetOf()) { it.name }
+
+/**
+ * The FHIR type name of a Kotlin FHIR data type [value], e.g. `Quantity`; null for any other value.
+ */
+internal fun fhirTypeNameOrNull(value: Any): String? =
+  FHIR_DATA_TYPES.firstOrNull { it.isTypeOf(value) }?.name

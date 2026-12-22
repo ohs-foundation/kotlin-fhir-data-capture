@@ -18,8 +18,10 @@ package dev.ohs.fhir.datacapture.contrib.barcode
 import androidx.compose.runtime.Composable
 
 internal interface CameraPermissionProvider {
+  /** Requests camera access. Throws if it is denied, which shows the permission message. */
   suspend fun providePermission()
 
+  /** Opens the system settings where the user can grant camera access. */
   fun openSettings()
 }
 
