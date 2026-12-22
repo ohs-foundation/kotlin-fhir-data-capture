@@ -23,10 +23,6 @@ import dev.ohs.fhir.model.r4.String as FhirString
 internal const val EXTENSION_LAST_LAUNCHED_TIMESTAMP: String =
   "http://github.com/google-android/questionnaire-lastLaunched-timestamp"
 
-/** Pre-order list of all questionnaire response items in the questionnaire. */
-val QuestionnaireResponse.Builder.allItems: List<QuestionnaireResponse.Item>
-  get() = item.flatMap { it.build().descendant }
-
 /**
  * Adds empty questionnaire response items so that each questionnaire item has at least one
  * corresponding questionnaire response item. This is because an application-provided questionnaire

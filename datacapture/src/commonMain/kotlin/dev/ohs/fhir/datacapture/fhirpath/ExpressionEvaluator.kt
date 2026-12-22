@@ -176,35 +176,57 @@ internal class ExpressionEvaluator(
     }
   }
 
+  /** Each item with a calculated expression, mapped to the calculated items its expression uses. */
+  private val calculatedItemDependencies:
+    Map<Questionnaire.Item, List<Questionnaire.Item>> by lazy {
+    val calculatedItems = questionnaire.item.flattened().filter { it.calculatedExpression != null }
+    calculatedItems.associateWith { item ->
+      calculatedItems.filter { it != item && it.isUsedByCalculatedExpressionOf(item) }
+    }
+  }
+
   /**
-   * Returns a list of pair of item and the calculated and evaluated value for all items with
-   * calculated expression extension, which is dependent on value of updated response
+   * All items with a calculated expression, each after the calculated items its expression uses, so
+   * that evaluating them in this order uses values that are already up to date.
    */
-  suspend fun evaluateAllAffectedCalculatedExpressions(
-    questionnaireItem: Questionnaire.Item,
-    questionnaireResponseItem: QuestionnaireResponse.Item?,
-  ): List<ItemToAnswersPair> =
-    questionnaire.item
-      .flattened()
-      .filter { item ->
-        // Condition 1. item is calculable
-        // Condition 2. item answer depends on the updated item answer OR has a variable dependency
-        item.calculatedExpression != null &&
-          (questionnaireItem.isReferencedBy(item) ||
-            findDependentVariables(item.calculatedExpression!!).isNotEmpty())
-      }
-      .map { item ->
-        // TODO: Pass the questionnaire response item corresponding to the
-        //  questionnaire item with the calculated expression for the FHIRPath supplement
-        //  `%context`.
-        val updatedAnswer =
-          evaluateExpression(
-            questionnaireItem,
-            questionnaireResponseItem,
-            item.calculatedExpression!!,
-          )
-        item to updatedAnswer
-      }
+  internal val calculatedItemsInDependencyOrder: List<Questionnaire.Item> by lazy {
+    val ordered = LinkedHashSet<Questionnaire.Item>()
+    // Stops at a cycle. detectExpressionCyclicDependency reports cycles of two items.
+    val visiting = mutableSetOf<Questionnaire.Item>()
+    fun visit(item: Questionnaire.Item) {
+      if (item in ordered || !visiting.add(item)) return
+      calculatedItemDependencies.getValue(item).forEach { visit(it) }
+      ordered.add(item)
+    }
+    calculatedItemDependencies.keys.forEach { visit(it) }
+    ordered.toList()
+  }
+
+  /**
+   * Returns the items with a calculated expression that use the answer to [questionnaireItem],
+   * directly, through a variable, or through other calculated items, in
+   * [calculatedItemsInDependencyOrder].
+   */
+  internal fun calculatedItemsAffectedBy(
+    questionnaireItem: Questionnaire.Item
+  ): List<Questionnaire.Item> {
+    val affected =
+      calculatedItemDependencies.keys
+        .filter { it != questionnaireItem && questionnaireItem.isUsedByCalculatedExpressionOf(it) }
+        .toMutableSet()
+    val toVisit = ArrayDeque(affected)
+    while (toVisit.isNotEmpty()) {
+      val updated = toVisit.removeFirst()
+      calculatedItemDependencies
+        .filter { (item, dependencies) -> updated in dependencies && affected.add(item) }
+        .forEach { (item, _) -> toVisit.add(item) }
+    }
+    return calculatedItemsInDependencyOrder.filter { it in affected }
+  }
+
+  /** Whether the calculated expression of [item] uses the answer to this item. */
+  private fun Questionnaire.Item.isUsedByCalculatedExpressionOf(item: Questionnaire.Item): Boolean =
+    isReferencedBy(item) || isReferencedThroughVariables(item.calculatedExpression!!, item)
 
   /**
    * Returns the evaluated value of [calculatedExpression] from the given [questionnaireItem]. A
@@ -385,6 +407,42 @@ internal class ExpressionEvaluator(
       .toList()
 
   /**
+   * Returns true if a variable used in [expression], or a variable that one of them uses in turn,
+   * is defined by an expression referencing this item's linkId.
+   *
+   * Reserved variables such as `%resource` are skipped: an expression navigating through them is
+   * already matched by its own linkId reference. Variables without a variable expression, such as
+   * launch contexts, are skipped because they do not change while the questionnaire is filled in.
+   *
+   * @param expression the [Expression] whose variables are checked
+   * @param questionnaireItem the [Questionnaire.Item] where [expression] is defined, used to
+   *   resolve the variables in scope
+   */
+  private fun Questionnaire.Item.isReferencedThroughVariables(
+    expression: Expression,
+    questionnaireItem: Questionnaire.Item,
+    visitedVariables: MutableSet<String> = mutableSetOf(),
+  ): Boolean =
+    findDependentVariables(expression)
+      .filter { it !in reservedItemVariables && visitedVariables.add(it) }
+      .any { variableName ->
+        val (definingItem, variableExpression) =
+          questionnaireItem.findVariableExpression(variableName)?.let { questionnaireItem to it }
+            ?: findVariableInAncestors(variableName, questionnaireItem)
+            ?: questionnaire.findVariableExpression(variableName)?.let { null to it }
+            ?: return@any false
+        variableExpression.referencesLinkId(linkId.value) ||
+          isReferencedThroughVariables(
+            variableExpression,
+            definingItem ?: questionnaireItem,
+            visitedVariables,
+          )
+      }
+
+  private fun Expression.referencesLinkId(linkId: String?) =
+    expression?.value?.replace(" ", "")?.contains("linkId='$linkId'") == true
+
+  /**
    * Finds the dependent variables at questionnaire item level first, then in ancestors and then at
    * questionnaire level
    *
@@ -518,6 +576,3 @@ private fun Expression.fhirPathFor(variables: Map<String, Any?>): String {
     if (it.value.startsWith("%")) "%$CONTEXT_VARIABLE" else it.value
   }
 }
-
-/** Pair of a [Questionnaire.Item] with its evaluated answers */
-internal typealias ItemToAnswersPair = Pair<Questionnaire.Item, List<Any>>

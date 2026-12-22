@@ -27,15 +27,12 @@ import dev.ohs.fhir.datacapture.extensions.EntryMode
 import dev.ohs.fhir.datacapture.extensions.FhirR4Boolean
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.datacapture.extensions.addMissingResponseItems
-import dev.ohs.fhir.datacapture.extensions.allItems
-import dev.ohs.fhir.datacapture.extensions.calculatedExpression
 import dev.ohs.fhir.datacapture.extensions.copyNestedItemsToChildlessAnswers
 import dev.ohs.fhir.datacapture.extensions.cqfExpression
 import dev.ohs.fhir.datacapture.extensions.createQuestionnaireResponseItem
+import dev.ohs.fhir.datacapture.extensions.descendant
 import dev.ohs.fhir.datacapture.extensions.entryMode
 import dev.ohs.fhir.datacapture.extensions.filterByCodeInNameExtension
-import dev.ohs.fhir.datacapture.extensions.forEachItemPair
-import dev.ohs.fhir.datacapture.extensions.hasDifferentAnswerSet
 import dev.ohs.fhir.datacapture.extensions.isDisplayItem
 import dev.ohs.fhir.datacapture.extensions.isHelpCode
 import dev.ohs.fhir.datacapture.extensions.isHidden
@@ -64,6 +61,8 @@ import dev.ohs.fhir.datacapture.validation.Valid
 import dev.ohs.fhir.datacapture.validation.ValidationResult
 import dev.ohs.fhir.datacapture.views.QuestionTextConfiguration
 import dev.ohs.fhir.datacapture.views.QuestionnaireViewItem
+import dev.ohs.fhir.fhirpath.types.FhirPathDate
+import dev.ohs.fhir.fhirpath.types.FhirPathDecimal
 import dev.ohs.fhir.model.r4.Attachment
 import dev.ohs.fhir.model.r4.Canonical
 import dev.ohs.fhir.model.r4.Coding
@@ -72,7 +71,9 @@ import dev.ohs.fhir.model.r4.DateTime
 import dev.ohs.fhir.model.r4.Decimal
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Extension
+import dev.ohs.fhir.model.r4.FhirDate
 import dev.ohs.fhir.model.r4.FhirDateTime
+import dev.ohs.fhir.model.r4.FhirDecimal
 import dev.ohs.fhir.model.r4.Integer
 import dev.ohs.fhir.model.r4.Quantity
 import dev.ohs.fhir.model.r4.Questionnaire
@@ -82,18 +83,14 @@ import dev.ohs.fhir.model.r4.Resource
 import dev.ohs.fhir.model.r4.Time
 import dev.ohs.fhir.model.r4.Uri
 import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
@@ -105,7 +102,6 @@ import kotlinx.io.readString
 import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.getString
 
-@OptIn(ExperimentalTime::class)
 internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptureConfig) :
   ViewModel() {
   private val jsonR4 = Json {
@@ -366,7 +362,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
    * callback function after the UI widget has updated the answer(s).
    *
    * This function updates the [QuestionnaireResponse] held in memory using the answer(s) provided
-   * by the UI. Subsequently it should also trigger the recalculation of any relevant expressions,
+   * by the UI. Subsequently, it should also trigger the recalculation of any relevant expressions,
    * enablement states, and validation results throughout the questionnaire.
    *
    * This callback function has 4 params:
@@ -420,7 +416,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
       }
       modifiedQuestionnaireResponseItemSet.add(questionnaireResponseItem)
 
-      updateAnswerWithAffectedCalculatedExpression(questionnaireItem, questionnaireResponseItem)
+      updateAnswerWithAffectedCalculatedExpression(questionnaireItem)
 
       modificationCount.update { it + 1 }
     }
@@ -486,19 +482,6 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           }
       }
       .build()
-
-  /** Clears all the answers from the questionnaire response by iterating through each item. */
-  fun clearAllAnswers() {
-    questionnaireResponse.value =
-      questionnaireResponse.value
-        .toBuilder()
-        .apply { this.allItems.map { it.toBuilder().answer.apply { this.clear() } } }
-        .build()
-    draftAnswerMap.clear()
-    modifiedQuestionnaireResponseItemSet.clear()
-    responseItemToAnswersMapForDisabledQuestionnaireItem.clear()
-    modificationCount.update { it + 1 }
-  }
 
   /**
    * Validates entire questionnaire and return the validation results. As a side effect, it triggers
@@ -613,19 +596,19 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
     this.shouldShowCancelButton = showCancelButton
   }
 
+  private var areCalculatedExpressionsInitialized = false
+
   /** [QuestionnaireState] to be displayed in the UI. */
   internal val questionnaireStateFlow: StateFlow<QuestionnaireState> =
     combine(modificationCount, currentPageIndexFlow, isInReviewModeFlow) { _, _, _ ->
+        // Calculate answers before the first state is built, so that it uses them, for example in
+        // enablement and validation.
+        if (!areCalculatedExpressionsInitialized) {
+          initializeCalculatedExpressions()
+          areCalculatedExpressionsInitialized = true
+        }
         getQuestionnaireState()
       }
-      .withIndex()
-      .onEach {
-        if (it.index == 0) {
-          initializeCalculatedExpressions()
-          modificationCount.update { count -> count + 1 }
-        }
-      }
-      .map { it.value }
       .stateIn(
         viewModelScope,
         SharingStarted.Lazily,
@@ -638,119 +621,132 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
       )
 
   /**
-   * Travers all [dev.ohs.fhir.datacapture.extensions.calculatedExpression] within a [Questionnaire]
-   * and evaluate them.
+   * Evaluates every [dev.ohs.fhir.datacapture.extensions.calculatedExpression] in the
+   * [Questionnaire]. An answer is kept when its calculated expression gives no value, for example
+   * an answer in the questionnaire response the questionnaire was opened with.
    */
   private suspend fun initializeCalculatedExpressions() {
     expressionEvaluator.detectExpressionCyclicDependency(questionnaire.item)
-    questionnaire.forEachItemPair(questionnaireResponse.value) {
-      questionnaireItem,
-      questionnaireResponseItem ->
-      if (questionnaireItem.calculatedExpression != null) {
-        updateAnswerWithCalculatedExpression(questionnaireItem, questionnaireResponseItem)
-      }
-    }
+    updateCalculatedAnswers(
+      expressionEvaluator.calculatedItemsInDependencyOrder,
+      keepAnswersWhenEmpty = true,
+    )
   }
 
   /**
-   * Updates all items that has [dev.ohs.fhir.datacapture.extensions.calculatedExpression] that
-   * reference the given [questionnaireItem] within their calculations.
+   * Updates the items whose [dev.ohs.fhir.datacapture.extensions.calculatedExpression] uses the
+   * answer to [questionnaireItem], directly, through a variable or through other calculated items.
    *
    * If item X has a [dev.ohs.fhir.datacapture.extensions.calculatedExpression], but that item does
-   * not reference the given [questionnaireItem], then item X should not be calculated.
+   * not use the answer to [questionnaireItem], then item X should not be calculated.
    *
-   * Only items that have not been modified by the user will be updated to prevent any event loops.
-   *
-   * @param questionnaireItem The questionnaire item referenced by other items through
-   *   [dev.ohs.fhir.datacapture.extensions.calculatedExpression].
+   * @param questionnaireItem The questionnaire item whose answer changed.
    */
   private suspend fun updateAnswerWithAffectedCalculatedExpression(
-    questionnaireItem: Questionnaire.Item,
-    questionnaireResponseItem: QuestionnaireResponse.Item,
+    questionnaireItem: Questionnaire.Item
   ) {
-    expressionEvaluator
-      .evaluateAllAffectedCalculatedExpressions(questionnaireItem, questionnaireResponseItem)
-      .forEach { (questionnaireItem, calculatedAnswers) ->
-        // update all response item with updated values
-        questionnaireResponse.value
-          .toBuilder()
-          .allItems
-          // Item answer should not be modified and touched by user;
-          // https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
-          .filter {
-            it.linkId == questionnaireItem.linkId &&
-              !modifiedQuestionnaireResponseItemSet.contains(it)
-          }
-          .forEach { questionnaireResponseItem ->
-            // update and notify only if new answer has changed to prevent any event loop
-            if (questionnaireResponseItem.answer.hasDifferentAnswerSet(calculatedAnswers)) {
-              questionnaireResponseItem.toBuilder().apply {
-                answer =
-                  calculatedAnswers.mapNotNullTo(mutableListOf()) {
-                    when (it) {
-                      is FhirR4Boolean -> QuestionnaireResponse.Item.Answer.Value.Boolean(it)
-                      is Decimal -> QuestionnaireResponse.Item.Answer.Value.Decimal(it)
-                      is Integer -> QuestionnaireResponse.Item.Answer.Value.Integer(it)
-                      is FhirR4String -> QuestionnaireResponse.Item.Answer.Value.String(it)
-                      is Coding -> QuestionnaireResponse.Item.Answer.Value.Coding(it)
-                      is Reference -> QuestionnaireResponse.Item.Answer.Value.Reference(it)
-                      is Date -> QuestionnaireResponse.Item.Answer.Value.Date(it)
-                      is DateTime -> QuestionnaireResponse.Item.Answer.Value.DateTime(it)
-                      is Time -> QuestionnaireResponse.Item.Answer.Value.Time(it)
-                      is Uri -> QuestionnaireResponse.Item.Answer.Value.Uri(it)
-                      is Attachment -> QuestionnaireResponse.Item.Answer.Value.Attachment(it)
-                      is Quantity -> QuestionnaireResponse.Item.Answer.Value.Quantity(it)
-                      else -> null
-                    }?.let { item ->
-                      QuestionnaireResponse.Item.Answer.Builder().apply { value = item }
-                    }
-                  }
-              }
-            }
-          }
-      }
+    updateCalculatedAnswers(
+      expressionEvaluator.calculatedItemsAffectedBy(questionnaireItem),
+      keepAnswersWhenEmpty = false,
+    )
   }
 
   /**
-   * Updates the answer(s) in the questionnaire response item with the evaluation result of the
-   * calculated expression if
-   * - there is a calculated expression in the questionnaire item, and
-   * - there is no user provided answer to the questionnaire response item (user input should always
-   *   take precedence over calculated answers).
+   * Evaluates the calculated expression of each of [calculatedItems], in order, and sets the result
+   * as the answer to its questionnaire response items. Each result is set before the next item is
+   * evaluated, so an item that uses an earlier one gets its new value.
    *
-   * Do nothing, otherwise.
+   * Items answered by the user are not updated, so user input always takes precedence over
+   * calculated answers. This also prevents any event loops.
+   * https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
    */
-  private suspend fun updateAnswerWithCalculatedExpression(
-    questionnaireItem: Questionnaire.Item,
-    questionnaireResponseItem: QuestionnaireResponse.Item,
+  private suspend fun updateCalculatedAnswers(
+    calculatedItems: List<Questionnaire.Item>,
+    keepAnswersWhenEmpty: Boolean,
   ) {
-    if (questionnaireItem.calculatedExpression == null) return
-    if (modifiedQuestionnaireResponseItemSet.contains(questionnaireResponseItem)) return
-    val answers = expressionEvaluator.evaluateCalculatedExpression(questionnaireItem)
-    if (answers.isEmpty()) return
-    if (questionnaireResponseItem.answer.hasDifferentAnswerSet(answers)) {
-      questionnaireResponseItem.toBuilder().apply {
-        answer =
-          answers.mapNotNullTo(mutableListOf()) {
-            when (it) {
-              is FhirR4Boolean -> QuestionnaireResponse.Item.Answer.Value.Boolean(it)
-              is Decimal -> QuestionnaireResponse.Item.Answer.Value.Decimal(it)
-              is Integer -> QuestionnaireResponse.Item.Answer.Value.Integer(it)
-              is FhirR4String -> QuestionnaireResponse.Item.Answer.Value.String(it)
-              is Coding -> QuestionnaireResponse.Item.Answer.Value.Coding(it)
-              is Reference -> QuestionnaireResponse.Item.Answer.Value.Reference(it)
-              is Date -> QuestionnaireResponse.Item.Answer.Value.Date(it)
-              is DateTime -> QuestionnaireResponse.Item.Answer.Value.DateTime(it)
-              is Time -> QuestionnaireResponse.Item.Answer.Value.Time(it)
-              is Uri -> QuestionnaireResponse.Item.Answer.Value.Uri(it)
-              is Attachment -> QuestionnaireResponse.Item.Answer.Value.Attachment(it)
-              is Quantity -> QuestionnaireResponse.Item.Answer.Value.Quantity(it)
-              else -> null
-            }?.let { item -> QuestionnaireResponse.Item.Answer.Builder().apply { value = item } }
-          }
-      }
+    calculatedItems.forEach { calculatedItem ->
+      val answers = expressionEvaluator.evaluateCalculatedExpression(calculatedItem)
+      if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
+      // Walk the live response items (not builder copies) so the update is actually applied.
+      questionnaireResponse.value.item
+        .flatMap { it.descendant }
+        .filter {
+          it.linkId == calculatedItem.linkId && !modifiedQuestionnaireResponseItemSet.contains(it)
+        }
+        .forEach { it.setCalculatedAnswers(answers) }
     }
   }
+
+  /**
+   * Replaces this item's answers with [calculatedValues], in place, if they differ. The answer list
+   * is mutated directly (as in [answersChangedCallback]) because `toBuilder()` returns a detached
+   * copy, so changes made through it are never reflected in the questionnaire response.
+   *
+   * Update only when the value has changed, to prevent any event loop.
+   */
+  private fun QuestionnaireResponse.Item.setCalculatedAnswers(calculatedValues: List<Any>) {
+    val newValues = calculatedValues.mapNotNull { it.toAnswerValue() }
+    if (answer.map { it.value } == newValues) return
+    (answer as? MutableList)?.let { answerList ->
+      answerList.clear()
+      answerList.addAll(
+        newValues.map { QuestionnaireResponse.Item.Answer.Builder().apply { value = it }.build() }
+      )
+    }
+  }
+
+  /**
+   * Converts a FHIRPath evaluation result into an answer value. FHIRPath returns FHIR model types
+   * when navigating the resource, but System types (Kotlin [Int], [String], [Boolean],
+   * [FhirPathDecimal], [FhirPathDate], ...) for computed results such as arithmetic.
+   */
+  private fun Any.toAnswerValue(): QuestionnaireResponse.Item.Answer.Value? =
+    when (this) {
+      // FHIR model types
+      is Attachment -> QuestionnaireResponse.Item.Answer.Value.Attachment(this)
+
+      is FhirR4Boolean -> QuestionnaireResponse.Item.Answer.Value.Boolean(this)
+
+      is Coding -> QuestionnaireResponse.Item.Answer.Value.Coding(this)
+
+      is Date -> QuestionnaireResponse.Item.Answer.Value.Date(this)
+
+      is DateTime -> QuestionnaireResponse.Item.Answer.Value.DateTime(this)
+
+      is Decimal -> QuestionnaireResponse.Item.Answer.Value.Decimal(this)
+
+      is Integer -> QuestionnaireResponse.Item.Answer.Value.Integer(this)
+
+      is Quantity -> QuestionnaireResponse.Item.Answer.Value.Quantity(this)
+
+      is Reference -> QuestionnaireResponse.Item.Answer.Value.Reference(this)
+
+      is FhirR4String -> QuestionnaireResponse.Item.Answer.Value.String(this)
+
+      is Time -> QuestionnaireResponse.Item.Answer.Value.Time(this)
+
+      is Uri -> QuestionnaireResponse.Item.Answer.Value.Uri(this)
+
+      // FHIRPath System types
+      is Boolean -> QuestionnaireResponse.Item.Answer.Value.Boolean(FhirR4Boolean(value = this))
+
+      is FhirPathDate ->
+        QuestionnaireResponse.Item.Answer.Value.Date(Date(value = FhirDate.fromString(toString())))
+
+      is FhirPathDecimal ->
+        QuestionnaireResponse.Item.Answer.Value.Decimal(
+          Decimal(value = FhirDecimal.fromBigDecimal(asBigDecimal()))
+        )
+
+      is Int -> QuestionnaireResponse.Item.Answer.Value.Integer(Integer(value = this))
+
+      is Long ->
+        QuestionnaireResponse.Item.Answer.Value.Decimal(Decimal(value = FhirDecimal.fromLong(this)))
+
+      is String -> QuestionnaireResponse.Item.Answer.Value.String(FhirR4String(value = this))
+
+      else -> null
+    }
 
   private fun removeDisabledAnswers(
     questionnaireItem: Questionnaire.Item,

@@ -19,7 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -664,4 +667,103 @@ class DecimalTextInputFactoryTest {
       )
     onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).assertTextEquals("124.578")
   }
+
+  @Test
+  fun shouldKeepTypedTextWhenSavedAnswerIsFormattedDifferently() = runComposeUiTest {
+    // As in the view model, the answers are replaced in place and the view item is re-emitted.
+    val responseItem =
+      QuestionnaireResponse.Item(
+        linkId = FhirR4String(value = "decimal-item"),
+        answer = mutableListOf(),
+      )
+    var saveCount = 0
+    var questionnaireViewItem: QuestionnaireViewItem? by mutableStateOf(null, neverEqualPolicy())
+    questionnaireViewItem =
+      QuestionnaireViewItem(
+        Questionnaire.Item(
+          linkId = FhirR4String(value = "decimal-item"),
+          type = Enumeration(value = Questionnaire.QuestionnaireItemType.Decimal),
+        ),
+        responseItem,
+        validationResult = NotValidated,
+        answersChangedCallback = { _, item, answers, _ ->
+          (item.answer as MutableList).apply {
+            clear()
+            addAll(answers)
+          }
+          saveCount++
+          questionnaireViewItem = questionnaireViewItem!!.copy()
+        },
+      )
+
+    lateinit var focusManager: FocusManager
+    setContent {
+      focusManager = LocalFocusManager.current
+      QuestionnaireEditTextDecimalView(questionnaireViewItem!!)
+    }
+
+    // Each step changes the saved value, and the saved value is formatted differently from the
+    // typed text (e.g. `1.` is saved as 1, `2.50` as 2.5).
+    listOf("1.", "2.50", "1.00", "1.005").forEach { text ->
+      val savesBefore = saveCount
+      onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextReplacement(text)
+      waitUntil { saveCount > savesBefore }
+      waitForIdle()
+      onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).assertTextEquals(text)
+      // The typed text stays after the field loses focus.
+      runOnIdle { focusManager.clearFocus() }
+      waitForIdle()
+      onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).assertTextEquals(text)
+    }
+    responseItem.answer
+      .single()
+      .value
+      ?.asDecimal()
+      ?.value
+      ?.value
+      ?.asBigDecimal()
+      .shouldBe("1.005".toBigDecimal())
+  }
+
+  @Test
+  fun shouldShowAnswerReplacedInPlaceWithDifferentValue() = runComposeUiTest {
+    // As in the view model when a calculatedExpression changes the answer.
+    val responseItem =
+      QuestionnaireResponse.Item(
+        linkId = FhirR4String(value = "decimal-item"),
+        answer = mutableListOf(decimalAnswer("1")),
+      )
+    var questionnaireViewItem by
+      mutableStateOf(
+        QuestionnaireViewItem(
+          Questionnaire.Item(
+            linkId = FhirR4String(value = "decimal-item"),
+            type = Enumeration(value = Questionnaire.QuestionnaireItemType.Decimal),
+          ),
+          responseItem,
+          validationResult = NotValidated,
+          answersChangedCallback = { _, _, _, _ -> },
+        ),
+        neverEqualPolicy(),
+      )
+
+    setContent { QuestionnaireEditTextDecimalView(questionnaireViewItem) }
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).assertTextEquals("1")
+
+    (responseItem.answer as MutableList).apply {
+      clear()
+      add(decimalAnswer("3.5"))
+    }
+    questionnaireViewItem = questionnaireViewItem.copy()
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).assertTextEquals("3.5")
+  }
+
+  private fun decimalAnswer(value: String) =
+    QuestionnaireResponse.Item.Answer(
+      value =
+        QuestionnaireResponse.Item.Answer.Value.Decimal(
+          value = Decimal(value = FhirDecimal.fromBigDecimal(value.toBigDecimal()))
+        )
+    )
 }

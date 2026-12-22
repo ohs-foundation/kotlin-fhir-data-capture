@@ -47,6 +47,7 @@ import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.error_filled_24dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
@@ -184,16 +185,43 @@ internal data class EditTextFieldState(
   var inputText by mutableStateOf(initialInputText)
     private set
 
-  init {
+  private var hasPendingInput = false
+  private var isHandlingInput = false
+  private var isDisposed = false
+
+  private val inputJob: Job =
     coroutineScope.launch {
       snapshotFlow { inputText }
         .drop(1) // Drops the initial value emitted by snapshotFlow
         .debounce(debounce)
-        .collectLatest { handleTextInputChange(it) }
+        .collectLatest {
+          hasPendingInput = false
+          isHandlingInput = true
+          try {
+            handleTextInputChange(it)
+          } finally {
+            isHandlingInput = false
+          }
+          stopIfDisposedAndIdle()
+        }
     }
-  }
 
   fun onInputTextChange(text: String) {
+    if (text != inputText) hasPendingInput = true
     inputText = text
+  }
+
+  /**
+   * Stops watching [inputText] once this state is replaced. Input still waiting for the debounce,
+   * and input being handled, are handled first: cancelling them would lose typed text or stop a
+   * save part way through.
+   */
+  fun dispose() {
+    isDisposed = true
+    stopIfDisposedAndIdle()
+  }
+
+  private fun stopIfDisposedAndIdle() {
+    if (isDisposed && !hasPendingInput && !isHandlingInput) inputJob.cancel()
   }
 }

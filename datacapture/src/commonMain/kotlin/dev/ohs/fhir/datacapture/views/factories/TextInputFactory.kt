@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -61,7 +62,10 @@ class TextInputFactory(
     val validationMessage = getValidationErrorMessage(questionnaireViewItem)
     val textInputDebounce = LocalDataCaptureConfig.current.textInputDebounce
     val composeViewQuestionnaireState =
-      remember(questionnaireViewItem, textInputDebounce) {
+      // `text` is a key because answers can change without the user typing (e.g. a
+      // calculatedExpression). The answer list is mutated in place, so the new
+      // QuestionnaireViewItem is still `equals` to the old one and would not rebuild this state.
+      remember(questionnaireViewItem, textInputDebounce, text) {
         EditTextFieldState(
           initialInputText = text,
           handleTextInputChange = { handleInput(it, questionnaireViewItem) },
@@ -76,6 +80,9 @@ class TextInputFactory(
           placeholder = questionnaireViewItem.questionnaireItem.entryFormat,
         )
       }
+    DisposableEffect(composeViewQuestionnaireState) {
+      onDispose { composeViewQuestionnaireState.dispose() }
+    }
     val unit =
       remember(questionnaireViewItem) { questionnaireViewItem.questionnaireItem.unit?.code }
 
