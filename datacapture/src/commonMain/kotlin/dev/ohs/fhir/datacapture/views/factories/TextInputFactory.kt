@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -77,6 +78,9 @@ class TextInputFactory(
           isMultiLine = isMultiLine,
         )
       }
+    DisposableEffect(composeViewQuestionnaireState) {
+      onDispose { composeViewQuestionnaireState.dispose() }
+    }
     val unit =
       remember(questionnaireViewItem) { questionnaireViewItem.questionnaireItem.unit?.code }
 

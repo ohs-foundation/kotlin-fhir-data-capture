@@ -22,6 +22,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import kotlin.test.Test
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -114,6 +115,61 @@ class EditTextFieldStateTest {
     handled shouldContainExactly listOf("1", "12")
   }
 
+  @Test
+  fun shouldNotHandleInputAfterDisposeWhenIdle() = runTest {
+    val handled = mutableListOf<String>()
+    val state = editTextFieldState(debounce, handled)
+
+    state.dispose()
+    runCurrent()
+    state.type("1")
+    advanceTimeBy(debounce + 100.milliseconds)
+    runCurrent()
+
+    handled.shouldBeEmpty()
+  }
+
+  @Test
+  fun shouldHandlePendingInputOnDisposeThenStop() = runTest {
+    val handled = mutableListOf<String>()
+    val state = editTextFieldState(debounce, handled)
+
+    state.type("1")
+    advanceTimeBy(100.milliseconds)
+    state.dispose()
+    advanceTimeBy(debounce + 100.milliseconds)
+    runCurrent()
+
+    handled shouldContainExactly listOf("1")
+
+    state.type("2")
+    advanceTimeBy(debounce + 100.milliseconds)
+    runCurrent()
+
+    handled shouldContainExactly listOf("1")
+  }
+
+  @Test
+  fun shouldNotCancelInputBeingHandledOnDispose() = runTest {
+    val handled = mutableListOf<String>()
+    val saveCanFinish = CompletableDeferred<Unit>()
+    val state =
+      editTextFieldState(debounce, handled) {
+        saveCanFinish.await()
+        handled += it
+      }
+
+    state.type("1")
+    advanceTimeBy(debounce + 100.milliseconds)
+    runCurrent()
+    state.dispose()
+    runCurrent()
+    saveCanFinish.complete(Unit)
+    runCurrent()
+
+    handled shouldContainExactly listOf("1")
+  }
+
   /**
    * Creates the state under test and runs its `init` block, so the first emission it drops is the
    * initial value rather than a value typed afterwards.
@@ -122,6 +178,7 @@ class EditTextFieldStateTest {
     debounce: Duration,
     handled: MutableList<String>,
     initialInputText: String = "",
+    handleTextInputChange: suspend (String) -> Unit = { handled += it },
   ): EditTextFieldState =
     EditTextFieldState(
         hint = null,
@@ -131,7 +188,7 @@ class EditTextFieldStateTest {
         keyboardOptions = KeyboardOptions(),
         isMultiLine = false,
         initialInputText = initialInputText,
-        handleTextInputChange = { handled += it },
+        handleTextInputChange = handleTextInputChange,
         coroutineScope = backgroundScope,
         debounce = debounce,
       )
