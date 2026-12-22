@@ -83,7 +83,6 @@ import dev.ohs.fhir.model.r4.Resource
 import dev.ohs.fhir.model.r4.Time
 import dev.ohs.fhir.model.r4.Uri
 import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,7 +102,6 @@ import kotlinx.io.readString
 import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.getString
 
-@OptIn(ExperimentalTime::class)
 internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptureConfig) :
   ViewModel() {
   private val jsonR4 = Json {
@@ -364,7 +362,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
    * callback function after the UI widget has updated the answer(s).
    *
    * This function updates the [QuestionnaireResponse] held in memory using the answer(s) provided
-   * by the UI. Subsequently it should also trigger the recalculation of any relevant expressions,
+   * by the UI. Subsequently, it should also trigger the recalculation of any relevant expressions,
    * enablement states, and validation results throughout the questionnaire.
    *
    * This callback function has 4 params:
