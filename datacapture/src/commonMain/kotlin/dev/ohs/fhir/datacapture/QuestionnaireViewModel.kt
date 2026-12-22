@@ -28,14 +28,12 @@ import dev.ohs.fhir.datacapture.extensions.FhirR4Boolean
 import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.datacapture.extensions.addMissingResponseItems
 import dev.ohs.fhir.datacapture.extensions.allItems
-import dev.ohs.fhir.datacapture.extensions.calculatedExpression
 import dev.ohs.fhir.datacapture.extensions.copyNestedItemsToChildlessAnswers
 import dev.ohs.fhir.datacapture.extensions.cqfExpression
 import dev.ohs.fhir.datacapture.extensions.createQuestionnaireResponseItem
 import dev.ohs.fhir.datacapture.extensions.descendant
 import dev.ohs.fhir.datacapture.extensions.entryMode
 import dev.ohs.fhir.datacapture.extensions.filterByCodeInNameExtension
-import dev.ohs.fhir.datacapture.extensions.forEachItemPair
 import dev.ohs.fhir.datacapture.extensions.isDisplayItem
 import dev.ohs.fhir.datacapture.extensions.isHelpCode
 import dev.ohs.fhir.datacapture.extensions.isHidden
@@ -642,67 +640,60 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
       )
 
   /**
-   * Travers all [dev.ohs.fhir.datacapture.extensions.calculatedExpression] within a [Questionnaire]
-   * and evaluate them.
+   * Evaluates every [dev.ohs.fhir.datacapture.extensions.calculatedExpression] in the
+   * [Questionnaire]. An answer is kept when its calculated expression gives no value, for example
+   * an answer in the questionnaire response the questionnaire was opened with.
    */
   private suspend fun initializeCalculatedExpressions() {
     expressionEvaluator.detectExpressionCyclicDependency(questionnaire.item)
-    questionnaire.forEachItemPair(questionnaireResponse.value) {
-      questionnaireItem,
-      questionnaireResponseItem ->
-      if (questionnaireItem.calculatedExpression != null) {
-        updateAnswerWithCalculatedExpression(questionnaireItem, questionnaireResponseItem)
-      }
-    }
+    updateCalculatedAnswers(
+      expressionEvaluator.calculatedItemsInDependencyOrder,
+      keepAnswersWhenEmpty = true,
+    )
   }
 
   /**
-   * Updates all items that has [dev.ohs.fhir.datacapture.extensions.calculatedExpression] that
-   * reference the given [questionnaireItem] within their calculations.
+   * Updates the items whose [dev.ohs.fhir.datacapture.extensions.calculatedExpression] uses the
+   * answer to [questionnaireItem], directly, through a variable or through other calculated items.
    *
    * If item X has a [dev.ohs.fhir.datacapture.extensions.calculatedExpression], but that item does
-   * not reference the given [questionnaireItem], then item X should not be calculated.
+   * not use the answer to [questionnaireItem], then item X should not be calculated.
    *
-   * Only items that have not been modified by the user will be updated to prevent any event loops.
-   *
-   * @param questionnaireItem The questionnaire item referenced by other items through
-   *   [dev.ohs.fhir.datacapture.extensions.calculatedExpression].
+   * @param questionnaireItem The questionnaire item whose answer changed.
    */
   private suspend fun updateAnswerWithAffectedCalculatedExpression(
     questionnaireItem: Questionnaire.Item
   ) {
-    expressionEvaluator.evaluateAllAffectedCalculatedExpressions(questionnaireItem).forEach {
-      (calculatedItem, calculatedAnswers) ->
-      // Walk the live response items (not builder copies) so the update is actually applied.
-      questionnaireResponse.value.item
-        .flatMap { it.descendant }
-        // Item answer should not be modified and touched by user;
-        // https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
-        .filter {
-          it.linkId == calculatedItem.linkId && !modifiedQuestionnaireResponseItemSet.contains(it)
-        }
-        .forEach { it.setCalculatedAnswers(calculatedAnswers) }
-    }
+    updateCalculatedAnswers(
+      expressionEvaluator.calculatedItemsAffectedBy(questionnaireItem),
+      keepAnswersWhenEmpty = false,
+    )
   }
 
   /**
-   * Updates the answer(s) in the questionnaire response item with the evaluation result of the
-   * calculated expression if
-   * - there is a calculated expression in the questionnaire item, and
-   * - there is no user provided answer to the questionnaire response item (user input should always
-   *   take precedence over calculated answers).
+   * Evaluates the calculated expression of each of [calculatedItems], in order, and sets the result
+   * as the answer to its questionnaire response items. Each result is set before the next item is
+   * evaluated, so an item that uses an earlier one gets its new value.
    *
-   * Do nothing, otherwise.
+   * Items answered by the user are not updated, so user input always takes precedence over
+   * calculated answers. This also prevents any event loops.
+   * https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
    */
-  private suspend fun updateAnswerWithCalculatedExpression(
-    questionnaireItem: Questionnaire.Item,
-    questionnaireResponseItem: QuestionnaireResponse.Item,
+  private suspend fun updateCalculatedAnswers(
+    calculatedItems: List<Questionnaire.Item>,
+    keepAnswersWhenEmpty: Boolean,
   ) {
-    if (questionnaireItem.calculatedExpression == null) return
-    if (modifiedQuestionnaireResponseItemSet.contains(questionnaireResponseItem)) return
-    val answers = expressionEvaluator.evaluateCalculatedExpression(questionnaireItem)
-    if (answers.isEmpty()) return
-    questionnaireResponseItem.setCalculatedAnswers(answers)
+    calculatedItems.forEach { calculatedItem ->
+      val answers = expressionEvaluator.evaluateCalculatedExpression(calculatedItem)
+      if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
+      // Walk the live response items (not builder copies) so the update is actually applied.
+      questionnaireResponse.value.item
+        .flatMap { it.descendant }
+        .filter {
+          it.linkId == calculatedItem.linkId && !modifiedQuestionnaireResponseItemSet.contains(it)
+        }
+        .forEach { it.setCalculatedAnswers(answers) }
+    }
   }
 
   /**

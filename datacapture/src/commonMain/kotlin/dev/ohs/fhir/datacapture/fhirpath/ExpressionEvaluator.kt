@@ -176,32 +176,57 @@ internal class ExpressionEvaluator(
     }
   }
 
+  /** Each item with a calculated expression, mapped to the calculated items its expression uses. */
+  private val calculatedItemDependencies:
+    Map<Questionnaire.Item, List<Questionnaire.Item>> by lazy {
+    val calculatedItems = questionnaire.item.flattened().filter { it.calculatedExpression != null }
+    calculatedItems.associateWith { item ->
+      calculatedItems.filter { it != item && it.isUsedByCalculatedExpressionOf(item) }
+    }
+  }
+
   /**
-   * Returns a list of pair of item and the calculated and evaluated value for all items with
-   * calculated expression extension, which is dependent on value of updated response
+   * All items with a calculated expression, each after the calculated items its expression uses, so
+   * that evaluating them in this order uses values that are already up to date.
    */
-  suspend fun evaluateAllAffectedCalculatedExpressions(
+  internal val calculatedItemsInDependencyOrder: List<Questionnaire.Item> by lazy {
+    val ordered = LinkedHashSet<Questionnaire.Item>()
+    // Stops at a cycle. detectExpressionCyclicDependency reports cycles of two items.
+    val visiting = mutableSetOf<Questionnaire.Item>()
+    fun visit(item: Questionnaire.Item) {
+      if (item in ordered || !visiting.add(item)) return
+      calculatedItemDependencies.getValue(item).forEach { visit(it) }
+      ordered.add(item)
+    }
+    calculatedItemDependencies.keys.forEach { visit(it) }
+    ordered.toList()
+  }
+
+  /**
+   * Returns the items with a calculated expression that use the answer to [questionnaireItem],
+   * directly, through a variable, or through other calculated items, in
+   * [calculatedItemsInDependencyOrder].
+   */
+  internal fun calculatedItemsAffectedBy(
     questionnaireItem: Questionnaire.Item
-  ): List<ItemToAnswersPair> =
-    questionnaire.item
-      .flattened()
-      .filter { item ->
-        // Condition 1. item is calculable
-        // Condition 2. item answer depends on the updated item answer, directly or through a
-        // variable
-        item.calculatedExpression != null &&
-          (questionnaireItem.isReferencedBy(item) ||
-            questionnaireItem.isReferencedThroughVariables(item.calculatedExpression!!, item))
-      }
-      .map { item ->
-        // Evaluate in the scope of the calculated item, not the updated one, so variables
-        // declared on the calculated item and its ancestors resolve.
-        // TODO: Pass the questionnaire response item corresponding to the
-        //  questionnaire item with the calculated expression for the FHIRPath supplement
-        //  `%context`.
-        val updatedAnswer = evaluateCalculatedExpression(item)
-        item to updatedAnswer
-      }
+  ): List<Questionnaire.Item> {
+    val affected =
+      calculatedItemDependencies.keys
+        .filter { it != questionnaireItem && questionnaireItem.isUsedByCalculatedExpressionOf(it) }
+        .toMutableSet()
+    val toVisit = ArrayDeque(affected)
+    while (toVisit.isNotEmpty()) {
+      val updated = toVisit.removeFirst()
+      calculatedItemDependencies
+        .filter { (item, dependencies) -> updated in dependencies && affected.add(item) }
+        .forEach { (item, _) -> toVisit.add(item) }
+    }
+    return calculatedItemsInDependencyOrder.filter { it in affected }
+  }
+
+  /** Whether the calculated expression of [item] uses the answer to this item. */
+  private fun Questionnaire.Item.isUsedByCalculatedExpressionOf(item: Questionnaire.Item): Boolean =
+    isReferencedBy(item) || isReferencedThroughVariables(item.calculatedExpression!!, item)
 
   /**
    * Returns the evaluated value of [calculatedExpression] from the given [questionnaireItem]. A
@@ -551,6 +576,3 @@ private fun Expression.fhirPathFor(variables: Map<String, Any?>): String {
     if (it.value.startsWith("%")) "%$CONTEXT_VARIABLE" else it.value
   }
 }
-
-/** Pair of a [Questionnaire.Item] with its evaluated answers */
-internal typealias ItemToAnswersPair = Pair<Questionnaire.Item, List<Any>>

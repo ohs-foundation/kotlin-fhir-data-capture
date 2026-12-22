@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.fhirpath
 
+import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.test.Test
@@ -110,28 +111,86 @@ class ExpressionEvaluatorTest {
 
   private val expressionEvaluator = ExpressionEvaluator(questionnaire, questionnaireResponse)
 
-  private suspend fun affectedLinkIdsWhenUpdating(linkId: String): List<String?> =
+  private fun affectedLinkIdsWhenUpdating(linkId: String): List<String?> =
     expressionEvaluator
-      .evaluateAllAffectedCalculatedExpressions(
-        questionnaire.item.single { it.linkId.value == linkId }
-      )
-      .map { (item, _) -> item.linkId.value }
+      .calculatedItemsAffectedBy(questionnaire.item.single { it.linkId.value == linkId })
+      .map { it.linkId.value }
+
+  /** `quad-weight` uses `double-weight`, which uses `weight`. The dependent item comes first. */
+  private val chainedQuestionnaire: Questionnaire =
+    json.decodeFromString(
+      Questionnaire.serializer(),
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "quad-weight",
+            "type": "decimal",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                "valueExpression": {
+                  "language": "text/fhirpath",
+                  "expression": "%resource.repeat(item).where(linkId='double-weight').answer.value * 2"
+                }
+              }
+            ]
+          },
+          { "linkId": "weight", "type": "decimal" },
+          {
+            "linkId": "double-weight",
+            "type": "decimal",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                "valueExpression": {
+                  "language": "text/fhirpath",
+                  "expression": "%resource.repeat(item).where(linkId='weight').answer.value * 2"
+                }
+              }
+            ]
+          }
+        ]
+      }
+      """
+        .trimIndent(),
+    )
+
+  private val chainedExpressionEvaluator =
+    ExpressionEvaluator(chainedQuestionnaire, QuestionnaireResponse(status = Enumeration()))
 
   @Test
-  fun evaluateAllAffectedCalculatedExpressions_updatedItemReferencedDirectlyAndThroughVariable() =
-    runTest {
-      assertEquals(listOf("double-weight", "bmi"), affectedLinkIdsWhenUpdating("weight"))
-    }
+  fun calculatedItemsAffectedBy_updatedItemReferencedDirectlyAndThroughVariable() = runTest {
+    assertEquals(listOf("double-weight", "bmi"), affectedLinkIdsWhenUpdating("weight"))
+  }
 
   @Test
-  fun evaluateAllAffectedCalculatedExpressions_updatedItemReferencedThroughItemVariable() =
-    runTest {
-      assertEquals(listOf("bmi"), affectedLinkIdsWhenUpdating("height"))
-    }
+  fun calculatedItemsAffectedBy_updatedItemReferencedThroughItemVariable() = runTest {
+    assertEquals(listOf("bmi"), affectedLinkIdsWhenUpdating("height"))
+  }
 
   @Test
-  fun evaluateAllAffectedCalculatedExpressions_updatedItemNotReferenced_shouldNotRecalculate() =
-    runTest {
-      assertEquals(emptyList(), affectedLinkIdsWhenUpdating("notes"))
-    }
+  fun calculatedItemsAffectedBy_updatedItemNotReferenced_shouldNotRecalculate() = runTest {
+    assertEquals(emptyList(), affectedLinkIdsWhenUpdating("notes"))
+  }
+
+  @Test
+  fun calculatedItemsAffectedBy_calculatedItemUsingAnAffectedCalculatedItem_shouldBeIncludedAfterIt() {
+    assertEquals(
+      listOf("double-weight", "quad-weight"),
+      chainedExpressionEvaluator
+        .calculatedItemsAffectedBy(chainedQuestionnaire.item.single { it.linkId.value == "weight" })
+        .map { it.linkId.value },
+    )
+  }
+
+  @Test
+  fun calculatedItemsInDependencyOrder_shouldPutEachItemAfterTheItemsItUses() {
+    assertEquals(
+      listOf("double-weight", "quad-weight"),
+      chainedExpressionEvaluator.calculatedItemsInDependencyOrder.map { it.linkId.value },
+    )
+  }
 }

@@ -608,6 +608,30 @@ class UIQuestionnaireTest {
     waitForCalculatedValue("100")
   }
 
+  @Test
+  fun calculatedExpression_shouldUpdate_whenAnotherCalculatedValueItUsesChanges() =
+    runComposeUiTest {
+      setQuestionnaireContent(
+        chainedWeightQuestionnaire(dependentFirst = false),
+        dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
+      )
+      // Edit fields are rendered in item order: weight, double-weight, quad-weight.
+      waitForCalculatedValue("160")
+
+      enterText(fieldIndex = 0, text = "50")
+      waitForCalculatedValue("200")
+    }
+
+  @Test
+  fun calculatedExpression_shouldCalculate_whenItemComesBeforeTheCalculatedValueItUses() =
+    runComposeUiTest {
+      setQuestionnaireContent(
+        chainedWeightQuestionnaire(dependentFirst = true),
+        dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
+      )
+      waitForCalculatedValue("160")
+    }
+
   private fun ComposeUiTest.enterText(fieldIndex: Int, text: String) {
     onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[fieldIndex].performTextReplacement(text)
     waitForIdle()
@@ -657,6 +681,42 @@ class UIQuestionnaireTest {
       }
       """
     )
+
+  /** `quad-weight` uses `double-weight`, which uses `weight` (40). */
+  private fun chainedWeightQuestionnaire(dependentFirst: Boolean): Questionnaire {
+    val weight =
+      """{ "linkId": "weight", "text": "Weight", "type": "integer", "initial": [{ "valueInteger": 40 }] }"""
+    val doubleWeight = calculatedIntegerItem("double-weight", "weight")
+    val quadWeight = calculatedIntegerItem("quad-weight", "double-weight")
+    val items =
+      if (dependentFirst) {
+        listOf(quadWeight, weight, doubleWeight)
+      } else {
+        listOf(weight, doubleWeight, quadWeight)
+      }
+    return fhirJson.decodeFromString<Questionnaire>(
+      """{ "resourceType": "Questionnaire", "status": "active", "item": [${items.joinToString()}] }"""
+    )
+  }
+
+  /** An integer item calculated as twice the answer to [usedLinkId]. */
+  private fun calculatedIntegerItem(linkId: String, usedLinkId: String) =
+    """
+    {
+      "linkId": "$linkId",
+      "text": "$linkId",
+      "type": "integer",
+      "extension": [
+        {
+          "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+          "valueExpression": {
+            "language": "text/fhirpath",
+            "expression": "%resource.repeat(item).where(linkId='$usedLinkId').answer.value * 2"
+          }
+        }
+      ]
+    }
+    """
 
   private fun birthDateForAge30(): LocalDate =
     Clock.System.todayIn(TimeZone.currentSystemDefault())
