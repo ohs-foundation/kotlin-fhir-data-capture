@@ -612,11 +612,15 @@ class UIQuestionnaireTest {
         chainedWeightQuestionnaire(dependentFirst = false),
         dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
       )
-      // Edit fields are rendered in item order: weight, double-weight, quad-weight.
+      // Edit fields are rendered in item order: weight, double-weight, quad-weight, total.
       waitForCalculatedValue("160")
+      onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[3].assertTextEquals("120")
 
       enterText(fieldIndex = 0, text = "50")
       waitForCalculatedValue("200")
+      // total uses weight and double-weight: it must read the new double-weight (50 + 100), not the
+      // previous one (50 + 80).
+      onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[3].assertTextEquals("150")
     }
 
   @Test
@@ -679,25 +683,39 @@ class UIQuestionnaireTest {
       """
     )
 
-  /** `quad-weight` uses `double-weight`, which uses `weight` (40). */
+  /**
+   * `quad-weight` uses `double-weight`, which uses `weight` (40). `total` uses `weight` and
+   * `double-weight`.
+   */
   private fun chainedWeightQuestionnaire(dependentFirst: Boolean): Questionnaire {
     val weight =
       """{ "linkId": "weight", "text": "Weight", "type": "integer", "initial": [{ "valueInteger": 40 }] }"""
     val doubleWeight = calculatedIntegerItem("double-weight", "weight")
     val quadWeight = calculatedIntegerItem("quad-weight", "double-weight")
+    val total =
+      calculatedIntegerItem(
+        "total",
+        expression =
+          "%resource.repeat(item).where(linkId='weight').answer.value + " +
+            "%resource.repeat(item).where(linkId='double-weight').answer.value",
+      )
     val items =
       if (dependentFirst) {
-        listOf(quadWeight, weight, doubleWeight)
+        listOf(quadWeight, total, weight, doubleWeight)
       } else {
-        listOf(weight, doubleWeight, quadWeight)
+        listOf(weight, doubleWeight, quadWeight, total)
       }
     return fhirJson.decodeFromString<Questionnaire>(
       """{ "resourceType": "Questionnaire", "status": "active", "item": [${items.joinToString()}] }"""
     )
   }
 
-  /** An integer item calculated as twice the answer to [usedLinkId]. */
-  private fun calculatedIntegerItem(linkId: String, usedLinkId: String) =
+  /** An integer item calculated with [expression], by default twice the answer to [usedLinkId]. */
+  private fun calculatedIntegerItem(
+    linkId: String,
+    usedLinkId: String? = null,
+    expression: String = "%resource.repeat(item).where(linkId='$usedLinkId').answer.value * 2",
+  ) =
     """
     {
       "linkId": "$linkId",
@@ -708,7 +726,7 @@ class UIQuestionnaireTest {
           "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
           "valueExpression": {
             "language": "text/fhirpath",
-            "expression": "%resource.repeat(item).where(linkId='$usedLinkId').answer.value * 2"
+            "expression": "$expression"
           }
         }
       ]
