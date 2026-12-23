@@ -15,6 +15,7 @@
  */
 package dev.ohs.fhir.datacapture.validation
 
+import dev.ohs.fhir.datacapture.extensions.primitiveValueAsString
 import dev.ohs.fhir.model.r4.Expression
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -31,14 +32,12 @@ internal object MaxLengthValidator : AnswerConstraintValidator {
     answer: QuestionnaireResponse.Item.Answer,
     expressionEvaluator: suspend (Expression) -> Any?,
   ): ConstraintValidator.Result {
-    if (
-      questionnaireItem.maxLength != null &&
-        answer.value != null &&
-        answer.value!!.asString()?.value!!.value!!.length > questionnaireItem.maxLength!!.value!!
-    ) {
+    val maxLength = questionnaireItem.maxLength?.value
+    val answerString = answer.primitiveValueAsString
+    if (maxLength != null && answerString != null && answerString.length > maxLength) {
       return ConstraintValidator.Result(
         false,
-        "The maximum number of characters that are permitted in the answer is: ${questionnaireItem.maxLength}",
+        "The maximum number of characters that are permitted in the answer is: $maxLength",
       )
     }
     return ConstraintValidator.Result(true, null)

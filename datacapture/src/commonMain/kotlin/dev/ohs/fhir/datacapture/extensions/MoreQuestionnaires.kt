@@ -15,7 +15,6 @@
  */
 package dev.ohs.fhir.datacapture.extensions
 
-import dev.ohs.fhir.datacapture.extraction.template.EXTENSION_EXTRACT_ALLOCATE_ID_URL
 import dev.ohs.fhir.datacapture.extraction.template.TemplateExtractDefinition
 import dev.ohs.fhir.model.r4.Bundle
 import dev.ohs.fhir.model.r4.Expression
@@ -275,3 +274,6 @@ private suspend fun forEachItemPair(
     }
   }
 }
+
+internal const val EXTENSION_EXTRACT_ALLOCATE_ID_URL: String =
+  "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-extractAllocateId"

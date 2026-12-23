@@ -18,6 +18,8 @@ package dev.ohs.fhir.datacapture.extensions
 import dev.ohs.fhir.model.r4.Questionnaire
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
@@ -44,4 +46,41 @@ class MoreQuestionnaireItemsTest {
 
     assertFailsWith<IllegalStateException> { questionnaireItem.createQuestionnaireResponseItem() }
   }
+
+  @Test
+  fun isReferencedBy_linkIdWithRegexMetacharacters_shouldMatchLiterally() {
+    val item = questionnaireItem(linkId = "q(1")
+    val dependent =
+      questionnaireItemWithCalculatedExpression("%resource.item.where(linkId = 'q(1').answer.value")
+
+    assertTrue(item.isReferencedBy(dependent))
+  }
+
+  @Test
+  fun isReferencedBy_linkIdWithDot_shouldNotMatchOtherCharacters() {
+    val item = questionnaireItem(linkId = "1.1")
+    val dependent =
+      questionnaireItemWithCalculatedExpression("%resource.item.where(linkId = '1x1').answer.value")
+
+    assertFalse(item.isReferencedBy(dependent))
+  }
+
+  private fun questionnaireItem(linkId: String) =
+    fhirJson.decodeFromString<Questionnaire.Item>("""{ "linkId": "$linkId", "type": "integer" }""")
+
+  private fun questionnaireItemWithCalculatedExpression(expression: String) =
+    fhirJson.decodeFromString<Questionnaire.Item>(
+      """
+      {
+        "linkId": "dependent",
+        "type": "integer",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+            "valueExpression": { "language": "text/fhirpath", "expression": "$expression" }
+          }
+        ]
+      }
+      """
+    )
 }

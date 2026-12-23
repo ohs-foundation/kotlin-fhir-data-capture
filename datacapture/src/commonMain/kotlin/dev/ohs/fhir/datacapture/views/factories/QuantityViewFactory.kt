@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +119,9 @@ internal object QuantityViewFactory : QuestionnaireItemViewFactory {
           isMultiLine = false,
         )
       }
+    DisposableEffect(composeViewQuestionnaireState) {
+      onDispose { composeViewQuestionnaireState.dispose() }
+    }
 
     Column(
       modifier =

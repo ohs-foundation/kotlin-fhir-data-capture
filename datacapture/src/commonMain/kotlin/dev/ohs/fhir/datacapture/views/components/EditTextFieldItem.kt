@@ -48,6 +48,7 @@ import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.error_filled_24dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
@@ -70,6 +71,7 @@ internal fun EditTextFieldItem(modifier: Modifier, textFieldState: EditTextField
     inputText = textFieldState.inputText,
     onInputTextChange = textFieldState::onInputTextChange,
     hint = textFieldState.hint,
+    placeholder = textFieldState.placeholder,
     helperText = textFieldState.helperText,
     isError = textFieldState.isError,
     isReadOnly = textFieldState.isReadOnly,
@@ -84,6 +86,7 @@ internal fun OutlinedEditTextFieldItem(
   inputText: String,
   onInputTextChange: (String) -> Unit,
   hint: AnnotatedString?,
+  placeholder: String? = null,
   helperText: String?,
   isError: Boolean,
   isReadOnly: Boolean,
@@ -127,6 +130,7 @@ internal fun OutlinedEditTextFieldItem(
         }
         .testTag(EDIT_TEXT_FIELD_TEST_TAG),
     label = { hint?.let { Text(it) } },
+    placeholder = placeholder?.let { { Text(it) } },
     supportingText = { helperText?.let { Text(it) } },
     isError = isError,
     trailingIcon = {
@@ -179,6 +183,7 @@ internal data class EditTextFieldState(
   val isReadOnly: Boolean,
   val keyboardOptions: KeyboardOptions,
   val isMultiLine: Boolean,
+  val placeholder: String? = null,
   private val initialInputText: String,
   private val handleTextInputChange: suspend (String) -> Unit,
   private val coroutineScope: CoroutineScope,
@@ -188,17 +193,29 @@ internal data class EditTextFieldState(
     private set
 
   private var handledInputText = initialInputText
+  private var hasPendingInput = false
+  private var isHandlingInput = false
+  private var isDisposed = false
 
-  init {
+  private val inputJob: Job =
     coroutineScope.launch {
       snapshotFlow { inputText }
         .drop(1) // Drops the initial value emitted by snapshotFlow
         .debounce(debounce)
-        .collectLatest { handle(it) }
+        .collectLatest {
+          hasPendingInput = false
+          isHandlingInput = true
+          try {
+            handle(it)
+          } finally {
+            isHandlingInput = false
+          }
+          stopIfDisposedAndIdle()
+        }
     }
-  }
 
   fun onInputTextChange(text: String) {
+    if (text != inputText) hasPendingInput = true
     inputText = text
   }
 
@@ -211,5 +228,19 @@ internal data class EditTextFieldState(
     if (text == handledInputText) return
     handledInputText = text
     handleTextInputChange(text)
+  }
+
+  /**
+   * Stops watching [inputText] once this state is replaced. Input still waiting for the debounce,
+   * and input being handled, are handled first: cancelling them would lose typed text or stop a
+   * save part way through.
+   */
+  fun dispose() {
+    isDisposed = true
+    stopIfDisposedAndIdle()
+  }
+
+  private fun stopIfDisposedAndIdle() {
+    if (isDisposed && !hasPendingInput && !isHandlingInput) inputJob.cancel()
   }
 }

@@ -21,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -30,11 +29,13 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -64,6 +65,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_pagination_next
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_pagination_previous
@@ -71,12 +74,16 @@ import kotlin_fhir_data_capture.datacapture.generated.resources.button_review
 import kotlin_fhir_data_capture.datacapture.generated.resources.edit_button_text
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
+import kotlinx.datetime.todayIn
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.getString
 
-@OptIn(ExperimentalTestApi::class)
 class UIQuestionnaireTest {
 
   private val fhirJson = Json {
@@ -796,6 +803,232 @@ class UIQuestionnaireTest {
       .assertRangeInfoEquals(ProgressBarRangeInfo(current = 0f, range = 0f..127f, steps = 126))
   }
 
+  @Test
+  fun calculatedExpression_shouldCalculateAge_fromBirthDate() = runComposeUiTest {
+    setQuestionnaireContent(ageCalculationQuestionnaire(initialBirthDate = birthDateForAge30()))
+
+    waitForCalculatedValue("30")
+  }
+
+  @Test
+  fun calculatedExpression_shouldCalculateAge_fromQuestionnaireResponse() = runComposeUiTest {
+    val questionnaireResponse =
+      fhirJson.decodeFromString<QuestionnaireResponse>(
+        """
+        {
+          "resourceType": "QuestionnaireResponse",
+          "status": "in-progress",
+          "item": [
+            {
+              "linkId": "birthdate",
+              "answer": [{ "valueDate": "${birthDateForAge30()}" }]
+            }
+          ]
+        }
+        """
+      )
+
+    setQuestionnaireContent(
+      ageCalculationQuestionnaire(),
+      questionnaireResponse = questionnaireResponse,
+    )
+
+    waitForCalculatedValue("30")
+  }
+
+  @Test
+  fun calculatedExpression_shouldUpdate_onlyWhenReferencedVariableChanges() = runComposeUiTest {
+    // No debounce, so typed answers are committed without depending on how each target
+    // advances the clock.
+    setQuestionnaireContent(
+      doubleWeightQuestionnaire(),
+      dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
+    )
+    waitForCalculatedValue("80")
+
+    // Edit fields are rendered in item order: weight, notes, double-weight.
+    enterText(fieldIndex = 1, text = "Unrelated note")
+    onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[2].assertTextEquals("80")
+
+    enterText(fieldIndex = 0, text = "50")
+    waitForCalculatedValue("100")
+  }
+
+  @Test
+  fun calculatedExpression_shouldUpdate_whenAnotherCalculatedValueItUsesChanges() =
+    runComposeUiTest {
+      setQuestionnaireContent(
+        chainedWeightQuestionnaire(dependentFirst = false),
+        dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
+      )
+      // Edit fields are rendered in item order: weight, double-weight, quad-weight, total.
+      waitForCalculatedValue("160")
+      onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[3].assertTextEquals("120")
+
+      enterText(fieldIndex = 0, text = "50")
+      waitForCalculatedValue("200")
+      // total uses weight and double-weight: it must read the new double-weight (50 + 100), not the
+      // previous one (50 + 80).
+      onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[3].assertTextEquals("150")
+    }
+
+  @Test
+  fun calculatedExpression_shouldCalculate_whenItemComesBeforeTheCalculatedValueItUses() =
+    runComposeUiTest {
+      setQuestionnaireContent(
+        chainedWeightQuestionnaire(dependentFirst = true),
+        dataCaptureConfig = DataCaptureConfig(textInputDebounce = Duration.ZERO),
+      )
+      waitForCalculatedValue("160")
+    }
+
+  private fun ComposeUiTest.enterText(fieldIndex: Int, text: String) {
+    onAllNodesWithTag(EDIT_TEXT_FIELD_TEST_TAG)[fieldIndex].performTextReplacement(text)
+    waitForIdle()
+  }
+
+  private fun doubleWeightQuestionnaire(): Questionnaire =
+    fhirJson.decodeFromString<Questionnaire>(
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "weight",
+            "text": "Weight",
+            "type": "integer",
+            "initial": [{ "valueInteger": 40 }]
+          },
+          {
+            "linkId": "notes",
+            "text": "Notes",
+            "type": "string"
+          },
+          {
+            "linkId": "double-weight",
+            "text": "Double weight",
+            "type": "integer",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/variable",
+                "valueExpression": {
+                  "name": "weight",
+                  "language": "text/fhirpath",
+                  "expression": "%resource.repeat(item).where(linkId='weight').answer.value"
+                }
+              },
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                "valueExpression": {
+                  "language": "text/fhirpath",
+                  "expression": "%weight * 2"
+                }
+              }
+            ]
+          }
+        ]
+      }
+      """
+    )
+
+  /**
+   * `quad-weight` uses `double-weight`, which uses `weight` (40). `total` uses `weight` and
+   * `double-weight`.
+   */
+  private fun chainedWeightQuestionnaire(dependentFirst: Boolean): Questionnaire {
+    val weight =
+      """{ "linkId": "weight", "text": "Weight", "type": "integer", "initial": [{ "valueInteger": 40 }] }"""
+    val doubleWeight = calculatedIntegerItem("double-weight", "weight")
+    val quadWeight = calculatedIntegerItem("quad-weight", "double-weight")
+    val total =
+      calculatedIntegerItem(
+        "total",
+        expression =
+          "%resource.repeat(item).where(linkId='weight').answer.value + " +
+            "%resource.repeat(item).where(linkId='double-weight').answer.value",
+      )
+    val items =
+      if (dependentFirst) {
+        listOf(quadWeight, total, weight, doubleWeight)
+      } else {
+        listOf(weight, doubleWeight, quadWeight, total)
+      }
+    return fhirJson.decodeFromString<Questionnaire>(
+      """{ "resourceType": "Questionnaire", "status": "active", "item": [${items.joinToString()}] }"""
+    )
+  }
+
+  /** An integer item calculated with [expression], by default twice the answer to [usedLinkId]. */
+  private fun calculatedIntegerItem(
+    linkId: String,
+    usedLinkId: String? = null,
+    expression: String = "%resource.repeat(item).where(linkId='$usedLinkId').answer.value * 2",
+  ) =
+    """
+    {
+      "linkId": "$linkId",
+      "text": "$linkId",
+      "type": "integer",
+      "extension": [
+        {
+          "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+          "valueExpression": {
+            "language": "text/fhirpath",
+            "expression": "$expression"
+          }
+        }
+      ]
+    }
+    """
+
+  private fun birthDateForAge30(): LocalDate =
+    Clock.System.todayIn(TimeZone.currentSystemDefault())
+      .minus(30, DateTimeUnit.YEAR)
+      .minus(1, DateTimeUnit.DAY)
+
+  private fun ageCalculationQuestionnaire(initialBirthDate: LocalDate? = null): Questionnaire {
+    val initial = initialBirthDate?.let { """"initial": [{ "valueDate": "$it" }],""" } ?: ""
+    return fhirJson.decodeFromString<Questionnaire>(
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "birthdate",
+            "text": "Date of birth",
+            $initial
+            "type": "date"
+          },
+          {
+            "linkId": "age",
+            "text": "Age",
+            "type": "integer",
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                "valueExpression": {
+                  "language": "text/fhirpath",
+                  "expression": "%resource.repeat(item).where(linkId='birthdate' and answer.empty().not()).select(today().toString().substring(0,4).toInteger() - answer.value.toString().substring(0,4).toInteger() + iif(today().toString().substring(5,2) & today().toString().substring(8,2) > answer.value.toString().substring(5,2) & answer.value.toString().substring(8,2), 1, 0) - 1)"
+                }
+              }
+            ]
+          }
+        ]
+      }
+      """
+    )
+  }
+
+  private fun ComposeUiTest.waitForCalculatedValue(value: String) {
+    waitUntil(timeoutMillis = 5_000) {
+      onAllNodes(hasTestTag(EDIT_TEXT_FIELD_TEST_TAG) and hasText(value))
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    }
+  }
+
   private suspend fun ComposeUiTest.setQuestionnaireContent(
     fileName: String,
     isReviewMode: Boolean = false,
@@ -830,11 +1063,13 @@ class UIQuestionnaireTest {
 
   private suspend fun ComposeUiTest.setQuestionnaireContent(
     questionnaire: Questionnaire,
+    questionnaireResponse: QuestionnaireResponse? = null,
     isReviewMode: Boolean = false,
     showReviewPageFirst: Boolean = false,
     showNavigationLongScroll: Boolean = false,
     submitText: String? = null,
     onResponse: ((QuestionnaireResponse) -> Unit)? = null,
+    dataCaptureConfig: DataCaptureConfig = DataCaptureConfig(),
   ) {
     val questionnaireJsonString = fhirJson.encodeToString(questionnaire)
 
@@ -850,9 +1085,11 @@ class UIQuestionnaireTest {
       CompositionLocalProvider(
         LocalLifecycleOwner provides testLifecycleOwner,
         LocalViewModelStoreOwner provides viewModelStoreOwner,
+        LocalDataCaptureConfig provides dataCaptureConfig,
       ) {
         Questionnaire(
           questionnaireJson = questionnaireJsonString,
+          questionnaireResponseJson = questionnaireResponse?.let { fhirJson.encodeToString(it) },
           config =
             QuestionnaireConfig(
               showReviewPage = isReviewMode,

@@ -23,10 +23,6 @@ import dev.ohs.fhir.model.r4.String as FhirString
 internal const val EXTENSION_LAST_LAUNCHED_TIMESTAMP: String =
   "http://github.com/google-android/questionnaire-lastLaunched-timestamp"
 
-/** Pre-order list of all questionnaire response items in the questionnaire. */
-val QuestionnaireResponse.Builder.allItems: List<QuestionnaireResponse.Item>
-  get() = item.flatMap { it.build().descendant }
-
 /**
  * Adds empty questionnaire response items so that each questionnaire item has at least one
  * corresponding questionnaire response item. This is because an application-provided questionnaire
@@ -215,3 +211,26 @@ internal val QuestionnaireResponse.launchTimestamp: DateTime?
     val extension = this.extension.firstOrNull { it.url == EXTENSION_LAST_LAUNCHED_TIMESTAMP }
     return extension?.value?.asDateTime()?.value
   }
+
+/**
+ * Splits this response item into one copy per answer, each holding only that answer and, as its own
+ * `item`, the items nested under it. SDC extraction handles a repeating question once per answer.
+ * The nested items are moved, not copied, so that expressions see each of them once.
+ */
+internal fun QuestionnaireResponse.Item.splitByAnswer(): List<QuestionnaireResponse.Item> =
+  answer.map { singleAnswer ->
+    toBuilder()
+      .apply {
+        answer = mutableListOf(singleAnswer.toBuilder().apply { item = mutableListOf() })
+        item = singleAnswer.item.map { it.toBuilder() }.toMutableList()
+      }
+      .build()
+  }
+
+/**
+ * The child items of a question's response item. A question's child items belong under its answers
+ * (`answer.item`); a group's are directly in `item`. Those directly in `item` are returned only
+ * when no answer has any, for a response that puts a question's child items there anyway.
+ */
+internal fun QuestionnaireResponse.Item.itemsUnderAnswers(): List<QuestionnaireResponse.Item> =
+  answer.flatMap { it.item }.ifEmpty { item }
