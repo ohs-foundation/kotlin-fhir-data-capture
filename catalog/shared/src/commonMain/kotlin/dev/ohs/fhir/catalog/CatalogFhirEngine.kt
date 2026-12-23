@@ -17,9 +17,21 @@ package dev.ohs.fhir.catalog
 
 import co.touchlab.kermit.Logger
 import dev.ohs.fhir.datacapture.XFhirQueryResolver
+import dev.ohs.fhir.engine.FhirEngine
 import dev.ohs.fhir.engine.FhirEngineConfiguration
 import dev.ohs.fhir.engine.FhirEngineProvider
 import dev.ohs.fhir.engine.search.search
+import dev.ohs.fhir.model.r4.Bundle
+import dev.ohs.fhir.model.r4.Resource
+import kotlin_fhir_data_capture.catalog.generated.resources.Res
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+
+/**
+ * The resources that the catalog's x-fhir-query expressions search, such as in "Answer Expression".
+ */
+private const val CATALOG_DATA_FILE = "files/resource_data_bundle.json"
 
 fun catalogXFhirQueryResolver(context: Any = Unit): XFhirQueryResolver {
   val engine =
@@ -36,5 +48,28 @@ fun catalogXFhirQueryResolver(context: Any = Unit): XFhirQueryResolver {
         )
       }
       .getOrNull()
-  return XFhirQueryResolver { query -> engine?.search(query)?.map { it.resource } ?: emptyList() }
+  val catalogDataMutex = Mutex()
+  var isCatalogDataCreated = false
+  return XFhirQueryResolver { query ->
+    if (engine == null) return@XFhirQueryResolver emptyList()
+    // Created before the first search, so that it cannot run on an empty database.
+    catalogDataMutex.withLock {
+      if (!isCatalogDataCreated) {
+        runCatching { engine.createCatalogData() }
+          .onFailure { Logger.e("Failed to create the catalog data: ${it.message}", it) }
+        isCatalogDataCreated = true
+      }
+    }
+    engine.search(query).map { it.resource }
+  }
+}
+
+/**
+ * Creates the resources in [CATALOG_DATA_FILE]. A resource that already exists, for example from an
+ * earlier launch, is replaced.
+ */
+private suspend fun FhirEngine.createCatalogData() {
+  val bundle =
+    Json.decodeFromString<Resource>(Res.readBytes(CATALOG_DATA_FILE).decodeToString()) as Bundle
+  create(*bundle.entry.mapNotNull { it.resource }.toTypedArray())
 }
