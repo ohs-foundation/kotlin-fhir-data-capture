@@ -52,6 +52,7 @@ import dev.ohs.fhir.datacapture.extensions.validateLaunchContextExtensions
 import dev.ohs.fhir.datacapture.extensions.zipByLinkId
 import dev.ohs.fhir.datacapture.fhirpath.ExpressionEvaluator
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.withXFhirQueryCache
 import dev.ohs.fhir.datacapture.validation.Invalid
 import dev.ohs.fhir.datacapture.validation.NotValidated
 import dev.ohs.fhir.datacapture.validation.QuestionnaireResponseItemValidator
@@ -608,7 +609,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           initializeCalculatedExpressions()
           areCalculatedExpressionsInitialized = true
         }
-        getQuestionnaireState()
+        withXFhirQueryCache { getQuestionnaireState() }
       }
       .stateIn(
         viewModelScope,
@@ -670,7 +671,7 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
   private suspend fun updateCalculatedAnswers(
     calculatedItems: List<Questionnaire.Item>,
     keepAnswersWhenEmpty: Boolean,
-  ) {
+  ) = withXFhirQueryCache {
     calculatedItems.forEach { calculatedItem ->
       // Walk the live response items (not builder copies) so the update is actually applied.
       questionnaireResponse.value.item
