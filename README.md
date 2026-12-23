@@ -512,7 +512,7 @@ CI task:
 | **iOS Release Framework** | `:datacapture:linkReleaseFrameworkIosArm64` | `macos-latest`  | N/A                     | Build-only regression check (no test source sets) guarding against the Kotlin/Native LTO OOM in [#35](https://github.com/ohs-foundation/kotlin-fhir-data-capture/issues/35) |
 
 The JVM, Wasm, JS, Android, and iOS Simulator jobs also run the same test task for
-`:contrib:barcode`.
+`:contrib:barcode` and `:contrib:widgets`.
 
 #### Running tests locally
 
@@ -554,7 +554,8 @@ To publish artifacts to your local Maven repository (`~/.m2/repository`) for loc
 testing, run:
 
 ```bash
-./gradlew :datacapture:publishToMavenLocal :contrib:barcode:publishToMavenLocal
+./gradlew :datacapture:publishToMavenLocal :contrib:barcode:publishToMavenLocal \
+  :contrib:widgets:publishToMavenLocal
 ```
 
 #### Maven Central

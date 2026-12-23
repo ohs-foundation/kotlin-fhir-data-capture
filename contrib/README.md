@@ -67,3 +67,50 @@ Scans a barcode with the camera and stores the text as a string answer.
 - **JVM**: brings in OpenCV's native libraries for every desktop platform, about 400 MB.
 - **Web**: browsers without a built-in `BarcodeDetector` download a polyfill from a CDN on the first
   scan. To host it yourself, see `KScanWeb` in the [KScan README](https://github.com/ismai117/KScan).
+
+### Signature pad
+
+Shows a pad to draw a signature on and stores the drawing as an `Attachment` answer.
+
+**Artifact:** `fhir-data-capture-contrib-widgets`
+
+**Matcher:** `SignatureItemViewFactoryMatcher`
+
+**Questionnaire item:** an `attachment` item with the `signature` item control code from Aidbox.
+Without the matcher, the item shows the file picker.
+
+```json
+{
+  "linkId": "signature",
+  "type": "attachment",
+  "text": "Signature of the patient",
+  "required": true,
+  "extension": [
+    {
+      "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-itemControl",
+      "valueCodeableConcept": {
+        "coding": [
+          {
+            "system": "http://aidbox.io/questionnaire-itemControl",
+            "code": "signature"
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- The answer has the drawing as a PNG image in `data`, `image/png` as the `contentType`, `Signature`
+  as the `title`, and the time it was saved as `creation`.
+- The answer is saved each time the finger lifts. Done only locks the pad, and a saved signature
+  opens locked.
+- `required` and `readOnly` work as for other items. The `mimeType` and `maxSize` extensions have no
+  effect.
+- Do not set `repeats`. The pad keeps one signature, and saving it replaces all answers to the item.
+- The pad does not record who signed, and it does not support the `questionnaire-signatureRequired`
+  extension.
+
+**Platform notes:** no permissions or setup needed.
+
+- **Android**: the back gesture is turned off on the pad while it can be drawn on.

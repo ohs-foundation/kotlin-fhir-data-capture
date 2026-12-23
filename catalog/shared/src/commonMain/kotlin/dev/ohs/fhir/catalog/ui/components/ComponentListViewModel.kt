@@ -35,6 +35,7 @@ import kotlin_fhir_data_capture.catalog.generated.resources.component_name_open_
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_per_question_custom_style
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_quantity
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_repeated_group
+import kotlin_fhir_data_capture.catalog.generated.resources.component_name_signature_widget
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_single_choice
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_slider
 import kotlin_fhir_data_capture.catalog.generated.resources.component_name_text_field
@@ -54,6 +55,7 @@ import kotlin_fhir_data_capture.catalog.generated.resources.ic_modal
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_multiplechoice
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_openchoice
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_repeatgroups
+import kotlin_fhir_data_capture.catalog.generated.resources.ic_signature
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_singlechoice
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_slider
 import kotlin_fhir_data_capture.catalog.generated.resources.ic_textfield
@@ -199,6 +201,11 @@ class ComponentListViewModel : ViewModel() {
       Res.drawable.ic_barcode,
       Res.string.component_name_barcode_widget,
     ),
+    SIGNATURE_WIDGET(
+      "component_signature_widget.json",
+      Res.drawable.ic_signature,
+      Res.string.component_name_signature_widget,
+    ),
     QUESTION_ITEM_CUSTOM_STYLE(
       "component_per_question_custom_style.json",
       Res.drawable.text_format_48dp,
@@ -231,6 +238,7 @@ class ComponentListViewModel : ViewModel() {
       ViewItem.ComponentItem(Component.INITIAL_VALUE),
       ViewItem.ComponentItem(Component.LOCATION_WIDGET),
       ViewItem.ComponentItem(Component.BARCODE_WIDGET),
+      ViewItem.ComponentItem(Component.SIGNATURE_WIDGET),
       ViewItem.ComponentItem(Component.QUESTION_ITEM_CUSTOM_STYLE),
     )
 }
