@@ -123,8 +123,9 @@ internal class ExpressionEvaluator(
       .filter { it.calculatedExpression != null }
       .run {
         forEach { current ->
-          // no calculable item depending on current item should be used as dependency into current
-          // item. An item may reference itself, for example to only calculate while unanswered.
+          // Two calculated items that reference each other form a cycle. A calculated item may
+          // reference its own linkId, for example to calculate only while the item has no answer,
+          // so the check skips the item itself.
           this.filter { it !== current }
             .forEach { dependent ->
               check(!(current.isReferencedBy(dependent) && dependent.isReferencedBy(current))) {
@@ -257,8 +258,8 @@ internal class ExpressionEvaluator(
    * @param expression the [Expression] Variable expression Questionnaire.Questionnaire.Item>] of
    *   child to parent
    * @param questionnaireItem the [Questionnaire.Item] where this expression is defined,
-   * @param questionnaireResponseItem the [QuestionnaireResponse.Item] of [questionnaireItem] to
-   *   bind to `%context`, if any
+   * @param questionnaireResponseItem the response item of [questionnaireItem] to use as `%context`
+   *   in [expression], or null to leave `%context` empty
    * @return [Any] the result of expression
    */
   internal suspend fun evaluateQuestionnaireItemVariableExpression(
@@ -460,8 +461,11 @@ internal class ExpressionEvaluator(
    * @param variableName the [String] to match the variable in the ancestors
    * @param questionnaireItem the [Questionnaire.Item] from where we have to track hierarchy up in
    *   the ancestors
-   * @param questionnaireResponseItem the [QuestionnaireResponse.Item] of [questionnaireItem], used
-   *   to bind `%context` in the variables of the item and its ancestors
+   * @param questionnaireResponseItem the response item of [questionnaireItem]. A variable declared
+   *   on [questionnaireItem] gets this response item as `%context`. A variable declared on an
+   *   ancestor gets the ancestor's response item for the same repeated group instance, from
+   *   [ancestorResponseItem]. A questionnaire-level variable gets the `%context` already in
+   *   [variablesMap].
    * @param variablesMap the [Map<String, Any>] of variables
    */
   private suspend fun findAndEvaluateVariable(
@@ -516,12 +520,16 @@ internal class ExpressionEvaluator(
   }
 
   /**
-   * Returns the response item of [ancestor] that [questionnaireResponseItem] is nested in, or null
-   * if [questionnaireResponseItem] is not in the questionnaire response.
+   * Returns the response item of [ancestor] that contains [questionnaireResponseItem], or null if
+   * [questionnaireResponseItem] is not in the questionnaire response.
    *
-   * An instance of a repeated group is held as an answer to the group's response item. It is
-   * returned as a copy of that item with only the instance's items, as in the questionnaire
-   * response returned to the application, where each instance is its own item.
+   * While the form is being filled, a repeated group keeps all instances in one response item, with
+   * each instance stored as an answer of that response item. For a repeated group, this function
+   * returns a copy of the group's response item that holds only the items of the instance
+   * containing [questionnaireResponseItem]. The copy has the same shape as one instance in the
+   * questionnaire response returned to the application. For example,
+   * `%context.item.where(linkId='qty')` in a group variable then finds only the `qty` of that
+   * instance.
    */
   private fun ancestorResponseItem(
     questionnaireResponseItem: QuestionnaireResponse.Item,
@@ -539,9 +547,13 @@ internal class ExpressionEvaluator(
   }
 
   /**
-   * Returns the response items that [target] is nested in, from the root of the questionnaire
-   * response down, each with the answer the path goes through, if any. Items are compared by
-   * identity, since two instances of a repeated group can be equal.
+   * Returns the response items that contain [target], from the top of the questionnaire response
+   * down, or null if [target] is not in the questionnaire response. Each response item is paired
+   * with the answer the path goes through, or with null when the path goes through the child items
+   * of the response item.
+   *
+   * Compares response items by identity (`===`), because two instances of a repeated group with the
+   * same answers are equal.
    */
   private fun pathTo(
     target: QuestionnaireResponse.Item
