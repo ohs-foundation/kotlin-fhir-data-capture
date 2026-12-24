@@ -17,6 +17,7 @@ package dev.ohs.fhir.datacapture
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
@@ -52,13 +54,17 @@ import dev.ohs.fhir.datacapture.views.components.REPEATED_GROUP_INSTANCE_HEADER_
 import dev.ohs.fhir.datacapture.views.components.SLIDER_TAG
 import dev.ohs.fhir.datacapture.views.factories.NO_CHOICE_RADIO_BUTTON_TAG
 import dev.ohs.fhir.datacapture.views.factories.YES_CHOICE_RADIO_BUTTON_TAG
+import dev.ohs.fhir.model.r4.Code
+import dev.ohs.fhir.model.r4.Coding
 import dev.ohs.fhir.model.r4.Enumeration
+import dev.ohs.fhir.model.r4.Extension
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import dev.ohs.fhir.model.r4.terminologies.PublicationStatus
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin_fhir_data_capture.datacapture.generated.resources.Res
@@ -67,6 +73,7 @@ import kotlin_fhir_data_capture.datacapture.generated.resources.button_paginatio
 import kotlin_fhir_data_capture.datacapture.generated.resources.button_review
 import kotlin_fhir_data_capture.datacapture.generated.resources.edit_button_text
 import kotlin_fhir_data_capture.datacapture.generated.resources.submit_questionnaire
+import kotlinx.coroutines.launch
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -395,6 +402,248 @@ class UIQuestionnaireTest {
     setQuestionnaireContent(questionnaire, submitText = customButtonText)
     onNode(hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and hasText(customButtonText))
       .assertIsDisplayed()
+  }
+
+  @Test
+  fun submit_shouldReturnTextTypedWithinTextInputDebounce() = runComposeUiTest {
+    val questionnaire =
+      Questionnaire(
+        id = "a-questionnaire",
+        status = Enumeration(value = PublicationStatus.Active),
+        item =
+          listOf(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "a-link-id"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.String),
+            )
+          ),
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(questionnaire, onResponse = { questionnaireResponse = it })
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Amara")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Amara",
+      questionnaireResponse!!.item.single().answer.single().value?.asString()?.value?.value,
+    )
+  }
+
+  @Test
+  fun submit_shouldReturnQuantityTypedWithinTextInputDebounce() = runComposeUiTest {
+    val questionnaire =
+      Questionnaire(
+        id = "a-questionnaire",
+        status = Enumeration(value = PublicationStatus.Active),
+        item =
+          listOf(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "a-link-id"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.Quantity),
+              extension =
+                listOf(
+                  Extension(
+                    url = "http://hl7.org/fhir/StructureDefinition/questionnaire-unitOption",
+                    value =
+                      Extension.Value.Coding(
+                        value =
+                          Coding(code = Code(value = "kg"), display = FhirR4String(value = "kg"))
+                      ),
+                  )
+                ),
+            )
+          ),
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(questionnaire, onResponse = { questionnaireResponse = it })
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("22")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    val quantity = questionnaireResponse!!.item.single().answer.single().value?.asQuantity()?.value
+    assertEquals("22", quantity?.value?.value?.toString())
+    assertEquals("kg", quantity?.code?.value)
+  }
+
+  @Test
+  fun review_shouldShowTextTypedWithinTextInputDebounce() = runComposeUiTest {
+    val questionnaire =
+      Questionnaire(
+        id = "a-questionnaire",
+        status = Enumeration(value = PublicationStatus.Active),
+        item =
+          listOf(
+            Questionnaire.Item(
+              linkId = FhirR4String(value = "a-link-id"),
+              type = Enumeration(value = Questionnaire.QuestionnaireItemType.String),
+            )
+          ),
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(
+      questionnaire,
+      isReviewMode = true,
+      onResponse = { questionnaireResponse = it },
+    )
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Amara")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.button_review))
+      )
+      .performClick()
+
+    onNodeWithText(getString(Res.string.edit_button_text)).assertIsDisplayed()
+    onNodeWithText("Amara").assertIsDisplayed()
+
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Amara",
+      questionnaireResponse!!.item.single().answer.single().value?.asString()?.value?.value,
+    )
+  }
+
+  @Test
+  fun next_shouldKeepTextTypedWithinTextInputDebounce() = runComposeUiTest {
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(
+      fhirJson.decodeFromString<Questionnaire>(TWO_PAGES_OF_ONE_STRING_QUESTIONNAIRE_JSON),
+      onResponse = { questionnaireResponse = it },
+    )
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Amara")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.button_pagination_next))
+      )
+      .performClick()
+
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Amara",
+      questionnaireResponse!!
+        .item
+        .first()
+        .item
+        .single()
+        .answer
+        .single()
+        .value
+        ?.asString()
+        ?.value
+        ?.value,
+    )
+  }
+
+  @Test
+  fun previous_shouldKeepTextTypedWithinTextInputDebounce() = runComposeUiTest {
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(
+      fhirJson.decodeFromString<Questionnaire>(TWO_PAGES_OF_ONE_STRING_QUESTIONNAIRE_JSON),
+      onResponse = { questionnaireResponse = it },
+    )
+    val nextButton =
+      hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+        hasText(getString(Res.string.button_pagination_next))
+    onNode(nextButton).performClick()
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Lagos")
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.button_pagination_previous))
+      )
+      .performClick()
+
+    onNode(nextButton).performClick()
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Lagos",
+      questionnaireResponse!!
+        .item
+        .last()
+        .item
+        .single()
+        .answer
+        .single()
+        .value
+        ?.asString()
+        ?.value
+        ?.value,
+    )
+  }
+
+  @Test
+  fun next_shouldStayOnPageIfTextTypedWithinTextInputDebounceDisablesNextPage() = runComposeUiTest {
+    val questionnaire =
+      fhirJson.decodeFromString<Questionnaire>(
+        TWO_PAGES_OF_ONE_STRING_QUESTIONNAIRE_JSON.replace(
+          "\"linkId\": \"2\",",
+          """"linkId": "2",
+      "enableWhen": [{ "question": "1.1", "operator": "exists", "answerBoolean": false }],""",
+        )
+      )
+    var questionnaireResponse: QuestionnaireResponse? = null
+    setQuestionnaireContent(questionnaire, onResponse = { questionnaireResponse = it })
+    val nextButton =
+      hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+        hasText(getString(Res.string.button_pagination_next))
+
+    onNodeWithTag(EDIT_TEXT_FIELD_TEST_TAG).performTextInput("Amara")
+    onNode(nextButton).performClick()
+
+    onNode(nextButton).assertDoesNotExist()
+    onNodeWithText("Name").assertIsDisplayed()
+
+    onNode(
+        hasTestTag(QUESTIONNAIRE_PAGE_NAVIGATION_BUTTON_TEST_TAG) and
+          hasText(getString(Res.string.submit_questionnaire))
+      )
+      .performClick()
+    waitUntil { questionnaireResponse != null }
+
+    assertEquals(
+      "Amara",
+      questionnaireResponse!!
+        .item
+        .first()
+        .item
+        .single()
+        .answer
+        .single()
+        .value
+        ?.asString()
+        ?.value
+        ?.value,
+    )
   }
 
   @Test
@@ -819,12 +1068,14 @@ class UIQuestionnaireTest {
     showReviewPageFirst: Boolean = false,
     showNavigationLongScroll: Boolean = false,
     submitText: String? = null,
+    onResponse: ((QuestionnaireResponse) -> Unit)? = null,
     dataCaptureConfig: DataCaptureConfig = DataCaptureConfig(),
   ) {
     val questionnaireJsonString = fhirJson.encodeToString(questionnaire)
 
     val testLifecycleOwner = TestLifecycleOwner(Lifecycle.State.RESUMED)
     setContent {
+      val coroutineScope = rememberCoroutineScope()
       val viewModelStoreOwner = remember {
         object : ViewModelStoreOwner {
           override val viewModelStore = ViewModelStore()
@@ -846,10 +1097,73 @@ class UIQuestionnaireTest {
               showNavigationLongScroll = showNavigationLongScroll,
               submitButtonText = submitText,
             ),
-          onSubmit = { _ -> },
+          onSubmit = { getQuestionnaireResponse ->
+            onResponse?.let { coroutineScope.launch { it(getQuestionnaireResponse()) } }
+          },
           onCancel = {},
         )
       }
     }
   }
 }
+
+private const val TWO_PAGES_OF_ONE_STRING_QUESTIONNAIRE_JSON =
+  """{
+  "resourceType": "Questionnaire",
+  "status": "active",
+  "item": [
+    {
+      "linkId": "1",
+      "type": "group",
+      "extension": [
+        {
+          "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-itemControl",
+          "valueCodeableConcept": {
+            "coding": [
+              {
+                "system": "http://hl7.org/fhir/questionnaire-item-control",
+                "code": "page",
+                "display": "Page"
+              }
+            ],
+            "text": "Page"
+          }
+        }
+      ],
+      "item": [
+        {
+          "linkId": "1.1",
+          "type": "string",
+          "text": "Name"
+        }
+      ]
+    },
+    {
+      "linkId": "2",
+      "type": "group",
+      "extension": [
+        {
+          "url": "http://hl7.org/fhir/StructureDefinition/questionnaire-itemControl",
+          "valueCodeableConcept": {
+            "coding": [
+              {
+                "system": "http://hl7.org/fhir/questionnaire-item-control",
+                "code": "page",
+                "display": "Page"
+              }
+            ],
+            "text": "Page"
+          }
+        }
+      ],
+      "item": [
+        {
+          "linkId": "2.1",
+          "type": "string",
+          "text": "City"
+        }
+      ]
+    }
+  ]
+}
+"""

@@ -526,9 +526,8 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           pages!!.indexOfLast {
             it.index < currentPageIndexFlow.value!! && it.enabled && !it.hidden
           }
-        check(previousPageIndex != -1) {
-          "Can't call goToPreviousPage() if no preceding page is enabled"
-        }
+        // The text handled before the click may have disabled the preceding pages.
+        if (previousPageIndex == -1) return
         currentPageIndexFlow.value = previousPageIndex
       }
 
@@ -547,7 +546,8 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
             pages!!.indexOfFirst {
               it.index > currentPageIndexFlow.value!! && it.enabled && !it.hidden
             }
-          check(nextPageIndex != -1) { "Can't call goToNextPage() if no following page is enabled" }
+          // The text handled before the click may have disabled the following pages.
+          if (nextPageIndex == -1) return@validateCurrentPageItems
           currentPageIndexFlow.value = nextPageIndex
         }
       }
@@ -557,7 +557,8 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           pages!!.indexOfFirst {
             it.index > currentPageIndexFlow.value!! && it.enabled && !it.hidden
           }
-        check(nextPageIndex != -1) { "Can't call goToNextPage() if no following page is enabled" }
+        // The text handled before the click may have disabled the following pages.
+        if (nextPageIndex == -1) return
         currentPageIndexFlow.value = nextPageIndex
       }
     }
