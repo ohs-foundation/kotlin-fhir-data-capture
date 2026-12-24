@@ -610,7 +610,7 @@ internal class ExpressionEvaluator(
           .apply {
             entry =
               xFhirQueryResolver
-                .resolve(xFhirExpressionString)
+                .resolveInPass(xFhirExpressionString)
                 .map { res -> Bundle.Entry.Builder().apply { resource = res.toBuilder() } }
                 .toMutableList()
           }

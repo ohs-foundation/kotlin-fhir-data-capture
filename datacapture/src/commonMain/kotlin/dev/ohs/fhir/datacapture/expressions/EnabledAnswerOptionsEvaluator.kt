@@ -25,6 +25,7 @@ import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extensions.isXFhirQuery
 import dev.ohs.fhir.datacapture.fhirpath.ExpressionEvaluator
 import dev.ohs.fhir.datacapture.fhirpath.FhirPathService
+import dev.ohs.fhir.datacapture.fhirpath.resolveInPass
 import dev.ohs.fhir.model.r4.Coding
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
@@ -248,7 +249,8 @@ internal class EnabledAnswerOptionsEvaluator(
           return answerExpressionMap[xFhirExpressionString]!!
         }
 
-        val data = xFhirExpressionString?.let { xFhirQueryResolver.resolve(it) } ?: emptyList()
+        val data =
+          xFhirExpressionString?.let { xFhirQueryResolver.resolveInPass(it) } ?: emptyList()
         val options = item.extractAnswerOptions(data)
 
         xFhirExpressionString?.let { answerExpressionMap[it] = options }
