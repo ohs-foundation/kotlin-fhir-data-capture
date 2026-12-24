@@ -23,7 +23,10 @@ import kotlin.test.assertEquals
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 
-/** How many times the [XFhirQueryResolver] is asked, when items share an x-fhir-query. */
+/**
+ * Checks how many times the view model sends an x-fhir-query to the [XFhirQueryResolver] when
+ * several items use the same query.
+ */
 class QuestionnaireViewModelXFhirQueryTest {
   private val resolved = mutableListOf<String>()
   private val config =

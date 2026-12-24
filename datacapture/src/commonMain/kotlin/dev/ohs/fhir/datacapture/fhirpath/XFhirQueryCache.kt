@@ -25,27 +25,43 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * The x-fhir-query results of one pass over the questionnaire, by query. A pass is a recalculation
- * of calculated answers, or a build of the questionnaire state. The cache travels with the pass's
- * coroutine, so every evaluator called in the pass shares it, and overlapping passes don't.
+ * Keeps the x-fhir-query results of one pass, so that each distinct query goes to the
+ * [XFhirQueryResolver] once per pass.
+ *
+ * A pass is one recalculation of the calculated answers, or one build of the questionnaire state.
+ * For example, the calculated items `a`, `b` and `c` all use the variable `stock`, which is the
+ * x-fhir-query `Medication?code=123`. `a` sends the query to the resolver, and `b` and `c` reuse
+ * the result.
+ *
+ * Each pass gets a new cache, so the next pass sends the query again and gets fresh results. The
+ * cache is a coroutine context element: every evaluator called inside [withXFhirQueryCache] finds
+ * the cache in the current coroutine context, and two passes running at the same time each use
+ * their own cache.
  */
 internal class XFhirQueryCache : AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<XFhirQueryCache>
 
   /**
-   * Pending and completed results, so that a query asked again while pending waits for it. A failed
-   * attempt is removed, so that the query is asked again.
+   * The result of each query, by query text. A query still waiting for the resolver is stored too,
+   * so that a second request for the same query waits for the first request instead of sending the
+   * query again. A failed query is removed, so that the next request sends the query again.
    */
   private val results = mutableMapOf<String, CompletableDeferred<List<Resource>>>()
 
+  /**
+   * Returns the resources that [resolver] finds for [query]. Sends [query] to [resolver] only when
+   * this cache has no result for [query] yet, or when the earlier request for [query] failed.
+   */
   suspend fun resolve(query: String, resolver: XFhirQueryResolver): List<Resource> {
     results[query]?.let { pending ->
       val shared = runCatching { pending.await() }
+      // runCatching also catches the cancellation of this coroutine, so rethrow the cancellation.
       currentCoroutineContext().ensureActive()
       shared.getOrNull()?.let {
         return it
       }
-      // The shared attempt failed. Ask again, as each request would without the cache.
+      // The earlier request for this query failed. Send the query again, as each request would
+      // without the cache.
     }
     val result = CompletableDeferred<List<Resource>>()
     results[query] = result
@@ -59,10 +75,16 @@ internal class XFhirQueryCache : AbstractCoroutineContextElement(Key) {
   }
 }
 
-/** Runs [block] as one pass, resolving each distinct x-fhir-query in it once. */
+/**
+ * Runs [block] as one pass with a new [XFhirQueryCache], so that [block] sends each distinct
+ * x-fhir-query to the resolver once.
+ */
 internal suspend fun <T> withXFhirQueryCache(block: suspend () -> T): T =
   withContext(XFhirQueryCache()) { block() }
 
-/** Resolves [query] through the current pass's [XFhirQueryCache], if there is one. */
+/**
+ * Resolves [query] through the [XFhirQueryCache] of the current pass. Outside a pass, sends [query]
+ * to this resolver every time.
+ */
 internal suspend fun XFhirQueryResolver.resolveInPass(query: String): List<Resource> =
   currentCoroutineContext()[XFhirQueryCache]?.resolve(query, this) ?: resolve(query)

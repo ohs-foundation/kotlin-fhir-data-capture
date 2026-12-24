@@ -609,6 +609,8 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
           initializeCalculatedExpressions()
           areCalculatedExpressionsInitialized = true
         }
+        // Build the state as one pass, so that each distinct x-fhir-query goes to the resolver
+        // once.
         withXFhirQueryCache { getQuestionnaireState() }
       }
       .stateIn(
@@ -666,6 +668,9 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
    *
    * Skips response items answered by the user, so user input always takes precedence over
    * calculated answers. Skipping them also prevents event loops.
+   *
+   * Recalculates all of [calculatedItems] as one pass, so that each distinct x-fhir-query goes to
+   * the resolver once, even when every instance of a repeated group uses the same query.
    * https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
    */
   private suspend fun updateCalculatedAnswers(
