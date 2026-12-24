@@ -22,6 +22,7 @@ import dev.ohs.fhir.datacapture.extensions.findVariableExpression
 import dev.ohs.fhir.datacapture.extensions.flattened
 import dev.ohs.fhir.datacapture.extensions.isFhirPath
 import dev.ohs.fhir.datacapture.extensions.isReferencedBy
+import dev.ohs.fhir.datacapture.extensions.isRepeatedGroup
 import dev.ohs.fhir.datacapture.extensions.isXFhirQuery
 import dev.ohs.fhir.datacapture.extensions.variableExpressions
 import dev.ohs.fhir.model.r4.Bundle
@@ -122,13 +123,15 @@ internal class ExpressionEvaluator(
       .filter { it.calculatedExpression != null }
       .run {
         forEach { current ->
-          // no calculable item depending on current item should be used as dependency into current
-          // item
-          this.forEach { dependent ->
-            check(!(current.isReferencedBy(dependent) && dependent.isReferencedBy(current))) {
-              "${current.linkId} and ${dependent.linkId} have cyclic dependency in expression based extension"
+          // Two calculated items that reference each other form a cycle. A calculated item may
+          // reference its own linkId, for example to calculate only while the item has no answer,
+          // so the check skips the item itself.
+          this.filter { it !== current }
+            .forEach { dependent ->
+              check(!(current.isReferencedBy(dependent) && dependent.isReferencedBy(current))) {
+                "${current.linkId.value} and ${dependent.linkId.value} have cyclic dependency in expression based extension"
+              }
             }
-          }
         }
       }
   }
@@ -255,11 +258,14 @@ internal class ExpressionEvaluator(
    * @param expression the [Expression] Variable expression Questionnaire.Questionnaire.Item>] of
    *   child to parent
    * @param questionnaireItem the [Questionnaire.Item] where this expression is defined,
+   * @param questionnaireResponseItem the response item of [questionnaireItem] to use as `%context`
+   *   in [expression], or null to leave `%context` empty
    * @return [Any] the result of expression
    */
   internal suspend fun evaluateQuestionnaireItemVariableExpression(
     expression: Expression,
     questionnaireItem: Questionnaire.Item,
+    questionnaireResponseItem: QuestionnaireResponse.Item? = null,
   ): Any? {
     require(
       questionnaireItem.variableExpressions.any {
@@ -268,7 +274,8 @@ internal class ExpressionEvaluator(
     ) {
       "The expression should come from the same questionnaire item"
     }
-    val variablesMap = extractItemDependentVariables(expression, questionnaireItem, null)
+    val variablesMap =
+      extractItemDependentVariables(expression, questionnaireItem, questionnaireResponseItem)
     return evaluateVariable(expression, variablesMap)
   }
 
@@ -294,7 +301,12 @@ internal class ExpressionEvaluator(
           .filterNot { variable -> reservedItemVariables.contains(variable) }
           .forEach { variableName ->
             if (this[variableName] == null) {
-              findAndEvaluateVariable(variableName, questionnaireItem, this)
+              findAndEvaluateVariable(
+                variableName,
+                questionnaireItem,
+                questionnaireResponseItem,
+                this,
+              )
             }
           }
       }
@@ -449,21 +461,34 @@ internal class ExpressionEvaluator(
    * @param variableName the [String] to match the variable in the ancestors
    * @param questionnaireItem the [Questionnaire.Item] from where we have to track hierarchy up in
    *   the ancestors
+   * @param questionnaireResponseItem the response item of [questionnaireItem]. A variable declared
+   *   on [questionnaireItem] gets this response item as `%context`. A variable declared on an
+   *   ancestor gets the ancestor's response item for the same repeated group instance, from
+   *   [ancestorResponseItem]. A questionnaire-level variable gets the `%context` already in
+   *   [variablesMap].
    * @param variablesMap the [Map<String, Any>] of variables
    */
   private suspend fun findAndEvaluateVariable(
     variableName: String,
     questionnaireItem: Questionnaire.Item,
+    questionnaireResponseItem: QuestionnaireResponse.Item?,
     variablesMap: MutableMap<String, Any?> = mutableMapOf(),
   ) {
     // First, check the questionnaire item itself
     val evaluatedValue =
       questionnaireItem.findVariableExpression(variableName)?.let { expression ->
-        evaluateQuestionnaireItemVariableExpression(expression, questionnaireItem)
+        evaluateQuestionnaireItemVariableExpression(
+          expression,
+          questionnaireItem,
+          questionnaireResponseItem,
+        )
       } // Secondly, check the ancestors of the questionnaire item
-      ?: findVariableInAncestors(variableName, questionnaireItem)?.let {
-          (questionnaireItem, expression) ->
-          evaluateQuestionnaireItemVariableExpression(expression, questionnaireItem)
+      ?: findVariableInAncestors(variableName, questionnaireItem)?.let { (ancestor, expression) ->
+          evaluateQuestionnaireItemVariableExpression(
+            expression,
+            ancestor,
+            questionnaireResponseItem?.let { ancestorResponseItem(it, ancestor) },
+          )
         } // Finally, check the variables defined on the questionnaire itself
         ?: questionnaire.findVariableExpression(variableName)?.let { expression ->
           evaluateQuestionnaireVariableExpression(expression, variablesMap)
@@ -492,6 +517,65 @@ internal class ExpressionEvaluator(
       parent = questionnaireItemParentMap[parent]
     }
     return null
+  }
+
+  /**
+   * Returns the response item of [ancestor] that contains [questionnaireResponseItem], or null if
+   * [questionnaireResponseItem] is not in the questionnaire response.
+   *
+   * While the form is being filled, a repeated group keeps all instances in one response item, with
+   * each instance stored as an answer of that response item. For a repeated group, this function
+   * returns a copy of the group's response item that holds only the items of the instance
+   * containing [questionnaireResponseItem]. The copy has the same shape as one instance in the
+   * questionnaire response returned to the application. For example,
+   * `%context.item.where(linkId='qty')` in a group variable then finds only the `qty` of that
+   * instance.
+   */
+  private fun ancestorResponseItem(
+    questionnaireResponseItem: QuestionnaireResponse.Item,
+    ancestor: Questionnaire.Item,
+  ): QuestionnaireResponse.Item? {
+    val (responseItem, answer) =
+      pathTo(questionnaireResponseItem)?.lastOrNull { (item, _) ->
+        item.linkId.value == ancestor.linkId.value
+      } ?: return null
+    return if (ancestor.isRepeatedGroup && answer != null) {
+      responseItem.copy(answer = emptyList(), item = answer.item)
+    } else {
+      responseItem
+    }
+  }
+
+  /**
+   * Returns the response items that contain [target], from the top of the questionnaire response
+   * down, or null if [target] is not in the questionnaire response. Each response item is paired
+   * with the answer the path goes through, or with null when the path goes through the child items
+   * of the response item.
+   *
+   * Compares response items by identity (`===`), because two instances of a repeated group with the
+   * same answers are equal.
+   */
+  private fun pathTo(
+    target: QuestionnaireResponse.Item
+  ): List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>? {
+    fun search(
+      items: List<QuestionnaireResponse.Item>,
+      path: List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>,
+    ): List<Pair<QuestionnaireResponse.Item, QuestionnaireResponse.Item.Answer?>>? {
+      for (item in items) {
+        if (item === target) return path
+        search(item.item, path + (item to null))?.let {
+          return it
+        }
+        for (answer in item.answer) {
+          search(answer.item, path + (item to answer))?.let {
+            return it
+          }
+        }
+      }
+      return null
+    }
+    return search(questionnaireResponse.item, emptyList())
   }
 
   /**

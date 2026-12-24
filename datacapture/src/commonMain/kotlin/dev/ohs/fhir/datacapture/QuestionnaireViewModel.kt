@@ -653,12 +653,18 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
   }
 
   /**
-   * Evaluates the calculated expression of each of [calculatedItems], in order, and sets the result
-   * as the answer to its questionnaire response items. Each result is set before the next item is
-   * evaluated, so an item that uses an earlier one gets its new value.
+   * Calculates the answers of each of [calculatedItems], in order, and sets the answers on each
+   * response item of that calculated item.
    *
-   * Items answered by the user are not updated, so user input always takes precedence over
-   * calculated answers. This also prevents any event loops.
+   * The calculated expression runs once per response item, with that response item as `%context`.
+   * In a repeated group, each instance has its own response item, so each instance gets its own
+   * answers. For example, `doubled = %qty * 2` gives 2 and 4 in two instances with `qty` 1 and 2.
+   *
+   * Sets the answers of a calculated item before running the next calculated item, so a calculated
+   * item that uses an earlier calculated item gets the new answers.
+   *
+   * Skips response items answered by the user, so user input always takes precedence over
+   * calculated answers. Skipping them also prevents event loops.
    * https://build.fhir.org/ig/HL7/sdc/StructureDefinition-sdc-questionnaire-calculatedExpression.html
    */
   private suspend fun updateCalculatedAnswers(
@@ -666,15 +672,18 @@ internal class QuestionnaireViewModel(state: Map<String, Any>, config: DataCaptu
     keepAnswersWhenEmpty: Boolean,
   ) {
     calculatedItems.forEach { calculatedItem ->
-      val answers = expressionEvaluator.evaluateCalculatedExpression(calculatedItem)
-      if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
       // Walk the live response items (not builder copies) so the update is actually applied.
       questionnaireResponse.value.item
         .flatMap { it.descendant }
         .filter {
           it.linkId == calculatedItem.linkId && !modifiedQuestionnaireResponseItemSet.contains(it)
         }
-        .forEach { it.setCalculatedAnswers(answers) }
+        .forEach { responseItem ->
+          val answers =
+            expressionEvaluator.evaluateCalculatedExpression(calculatedItem, responseItem)
+          if (keepAnswersWhenEmpty && answers.isEmpty()) return@forEach
+          responseItem.setCalculatedAnswers(answers)
+        }
     }
   }
 

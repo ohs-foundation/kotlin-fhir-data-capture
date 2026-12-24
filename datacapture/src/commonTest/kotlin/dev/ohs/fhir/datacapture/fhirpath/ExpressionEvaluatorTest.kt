@@ -15,11 +15,13 @@
  */
 package dev.ohs.fhir.datacapture.fhirpath
 
+import dev.ohs.fhir.datacapture.extensions.FhirR4String
 import dev.ohs.fhir.model.r4.Enumeration
 import dev.ohs.fhir.model.r4.Questionnaire
 import dev.ohs.fhir.model.r4.QuestionnaireResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 
@@ -192,5 +194,185 @@ class ExpressionEvaluatorTest {
       listOf("double-weight", "quad-weight"),
       chainedExpressionEvaluator.calculatedItemsInDependencyOrder.map { it.linkId.value },
     )
+  }
+
+  /**
+   * A repeated group with two instances. `qty` is read through a group variable that uses
+   * `%context`, and `label` uses `%context` directly.
+   */
+  private val repeatedGroupQuestionnaire: Questionnaire =
+    json.decodeFromString(
+      Questionnaire.serializer(),
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          {
+            "linkId": "group",
+            "type": "group",
+            "repeats": true,
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/variable",
+                "valueExpression": {
+                  "name": "qty",
+                  "language": "text/fhirpath",
+                  "expression": "%context.item.where(linkId='qty').answer.value"
+                }
+              }
+            ],
+            "item": [
+              { "linkId": "qty", "type": "integer" },
+              {
+                "linkId": "doubled",
+                "type": "integer",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                    "valueExpression": { "language": "text/fhirpath", "expression": "%qty * 2" }
+                  }
+                ]
+              },
+              {
+                "linkId": "label",
+                "type": "string",
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                    "valueExpression": {
+                      "language": "text/fhirpath",
+                      "expression": "%context.linkId"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+        .trimIndent(),
+    )
+
+  /** The questionnaire response as the view model holds it: one answer for each group instance. */
+  private val packedRepeatedGroupResponse: QuestionnaireResponse =
+    json.decodeFromString(
+      QuestionnaireResponse.serializer(),
+      """
+      {
+        "resourceType": "QuestionnaireResponse",
+        "status": "in-progress",
+        "item": [
+          {
+            "linkId": "group",
+            "answer": [
+              {
+                "item": [
+                  { "linkId": "qty", "answer": [{ "valueInteger": 1 }] },
+                  { "linkId": "doubled" },
+                  { "linkId": "label" }
+                ]
+              },
+              {
+                "item": [
+                  { "linkId": "qty", "answer": [{ "valueInteger": 2 }] },
+                  { "linkId": "doubled" },
+                  { "linkId": "label" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+      """
+        .trimIndent(),
+    )
+
+  private val repeatedGroupExpressionEvaluator =
+    repeatedGroupQuestionnaire.item.single().let { group ->
+      ExpressionEvaluator(
+        repeatedGroupQuestionnaire,
+        packedRepeatedGroupResponse,
+        questionnaireItemParentMap = group.item.associateWith { group },
+      )
+    }
+
+  private suspend fun calculatedValuesInEachInstance(linkId: String): List<List<Any?>> {
+    val questionnaireItem =
+      repeatedGroupQuestionnaire.item.single().item.single { it.linkId.value == linkId }
+    return packedRepeatedGroupResponse.item.single().answer.map { instance ->
+      repeatedGroupExpressionEvaluator
+        .evaluateCalculatedExpression(
+          questionnaireItem,
+          instance.item.single { it.linkId.value == linkId },
+        )
+        .map { if (it is FhirR4String) it.value else it }
+    }
+  }
+
+  @Test
+  fun evaluateCalculatedExpression_contextShouldBeTheQuestionnaireResponseItem() = runTest {
+    assertEquals(listOf(listOf("label"), listOf("label")), calculatedValuesInEachInstance("label"))
+  }
+
+  @Test
+  fun evaluateCalculatedExpression_ancestorVariableContextShouldBeTheGroupInstance() = runTest {
+    assertEquals(listOf(listOf(2), listOf(4)), calculatedValuesInEachInstance("doubled"))
+  }
+
+  /** A questionnaire of integer items, each calculated from the expression given for its linkId. */
+  private fun calculatedItemsQuestionnaire(
+    vararg expressions: Pair<String, String>
+  ): Questionnaire =
+    json.decodeFromString(
+      Questionnaire.serializer(),
+      """
+      {
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [
+          ${expressions.joinToString { (linkId, expression) ->
+      """
+            {
+              "linkId": "$linkId",
+              "type": "integer",
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-calculatedExpression",
+                  "valueExpression": { "language": "text/fhirpath", "expression": "$expression" }
+                }
+              ]
+            }
+            """
+    }}
+        ]
+      }
+      """,
+    )
+
+  private fun answerTo(linkId: String) =
+    "%resource.repeat(item).where(linkId='$linkId').answer.value"
+
+  @Test
+  fun detectExpressionCyclicDependency_itemReferencingItself_shouldNotThrow() {
+    val questionnaire =
+      calculatedItemsQuestionnaire("x" to "iif(${answerTo("x")}.empty(), ${answerTo("a")} * 2, {})")
+
+    ExpressionEvaluator(questionnaire, QuestionnaireResponse(status = Enumeration()))
+      .detectExpressionCyclicDependency(questionnaire.item)
+  }
+
+  @Test
+  fun detectExpressionCyclicDependency_itemsReferencingEachOther_shouldThrowWithTheirLinkIds() {
+    val questionnaire =
+      calculatedItemsQuestionnaire("a" to "${answerTo("b")} * 2", "b" to "${answerTo("a")} * 2")
+
+    val exception =
+      assertFailsWith<IllegalStateException> {
+        ExpressionEvaluator(questionnaire, QuestionnaireResponse(status = Enumeration()))
+          .detectExpressionCyclicDependency(questionnaire.item)
+      }
+    assertEquals("a and b have cyclic dependency in expression based extension", exception.message)
   }
 }
